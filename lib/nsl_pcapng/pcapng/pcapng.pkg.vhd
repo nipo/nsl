@@ -56,8 +56,18 @@ package pcapng is
   --   4..7    drop count
   --   8..11   timestamp, seconds
   --   12..15  timestamp, nanoseconds
+  --   16..17  fragment payload length, bytes
+  --   18..23  reserved, zero
   --
   -- Drop count and timestamp are meaningful on first fragments only.
+  --
+  -- Fragment length is the number of payload bytes following the
+  -- prefix.  A fragment whose actual payload length differs is
+  -- malformed: the consumer discards it and aborts the record open on
+  -- its track.  This lets a producer that only detects truncation
+  -- after the prefix is gone still keep a short record from being
+  -- stored.  The prefix length keeps payload beat-aligned for stream
+  -- widths up to 8 bytes.
   -- They describe the record the fragment begins: drop count is the
   -- number of records lost on this track since the previous record.
   --
@@ -67,8 +77,8 @@ package pcapng is
   -- fragment, both flags set on a single-fragment record.
   --
   -- An abort fragment has no payload, only the abort flag, and
-  -- discards the record open on its track.
-  constant pcapng_fragment_header_length_c : natural := 16;
+  -- discards the record open on its track.  Its length field is zero.
+  constant pcapng_fragment_header_length_c : natural := 24;
   subtype pcapng_fragment_header_bytes_t is byte_string(0 to pcapng_fragment_header_length_c-1);
 
   subtype pcapng_track_t is unsigned(15 downto 0);
@@ -81,6 +91,7 @@ package pcapng is
     abort: boolean;
     drop_count: unsigned(31 downto 0);
     timestamp: timestamp_t;
+    length: unsigned(15 downto 0);
   end record;
 
   constant pcapng_fragment_header_null_c : pcapng_fragment_header_t := (
@@ -89,7 +100,8 @@ package pcapng is
     last => false,
     abort => false,
     drop_count => (others => '0'),
-    timestamp => timestamp_zero_c
+    timestamp => timestamp_zero_c,
+    length => (others => '0')
     );
 
   function to_bytes(h: pcapng_fragment_header_t) return pcapng_fragment_header_bytes_t;
@@ -120,6 +132,7 @@ package body pcapng is
     ret(4 to 7) := to_be(h.drop_count);
     ret(8 to 11) := to_be(h.timestamp.second);
     ret(12 to 15) := to_be(resize(h.timestamp.nanosecond, 32));
+    ret(16 to 17) := to_be(h.length);
     return ret;
   end function;
 
@@ -139,6 +152,7 @@ package body pcapng is
     ret.drop_count := from_be(xd(4 to 7));
     ret.timestamp.second := from_be(xd(8 to 11));
     ret.timestamp.nanosecond := resize(from_be(xd(12 to 15)), 30);
+    ret.length := from_be(xd(16 to 17));
     return ret;
   end function;
 
