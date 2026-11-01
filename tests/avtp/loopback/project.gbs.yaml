@@ -1,0 +1,31 @@
+name: avtp_loopback
+
+root:
+  name: top
+  deps:
+    - nsl_avtp.avtp
+    - nsl_avtp.ef_stream
+    - nsl_amba.axi4_stream
+    - nsl_amba.stream_routing
+    - nsl_data.bytestream
+    - nsl_data.endian
+    - nsl_pcapng.pcapng
+    - nsl_simulation.assertions
+    - nsl_simulation.driver
+    - nsl_time.timestamp
+  sources:
+    - file_type: vhdl
+      files:
+        - ../common/ef_stream_tb.pkg.vhd
+        - src/loopback_harness.vhd
+        - src/tb.vhd
+
+output:
+  - name: simulation
+    topcell: tb
+    backend_config:
+      gbs.builtin.ghdl:
+        success_regex: "Terminating with error level: 0"
+    outputs:
+      - type: simulation-log
+        path: simulation.log
