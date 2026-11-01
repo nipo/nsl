@@ -1,0 +1,30 @@
+name: pcapng_ring_writer
+
+root:
+  name: top
+  deps:
+    - nsl_pcapng.ring
+    - nsl_pcapng.pcapng
+    - nsl_amba.apb
+    - nsl_amba.axi4_mm
+    - nsl_amba.axi4_stream
+    - nsl_data.bytestream
+    - nsl_data.endian
+    - nsl_data.text
+    - nsl_simulation.driver
+    - nsl_simulation.logging
+  sources:
+    - file_type: vhdl
+      files:
+        - src/harness.vhd
+        - src/tb.vhd
+
+output:
+  - name: simulation
+    topcell: tb
+    backend_config:
+      gbs.builtin.ghdl:
+        success_regex: "Terminating with error level: 0"
+    outputs:
+      - type: simulation-log
+        path: simulation.log
