@@ -3,6 +3,7 @@ use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 
 library nsl_amba, nsl_data, nsl_pcapng, nsl_time, nsl_simulation;
+use nsl_data.binary_io.all;
 use nsl_data.bytestream.all;
 use nsl_data.endian.all;
 use nsl_data.text.all;
@@ -10,6 +11,11 @@ use nsl_pcapng.pcapng.all;
 use nsl_pcapng.ring.all;
 use nsl_simulation.logging.all;
 
+-- Every block the software model reads is also appended to
+-- <name>.pcapng, behind a section header and one interface
+-- description per track, so that the ring contents can be inspected
+-- with pcapng tools.
+--
 -- One ring_writer against a bench memory model, driven by a stimulus
 -- process sending fragments and a software model consuming and
 -- checking blocks from memory.
@@ -608,6 +614,44 @@ begin
     variable last_committed : natural;
     variable still : natural;
 
+    file capture_f : binary_file open WRITE_MODE is name_c & ".pcapng";
+
+    function le32(v : natural) return byte_string is
+    begin
+      return to_le(to_unsigned(v, 32));
+    end function;
+
+    -- Little-endian section, unknown section length.
+    procedure capture_section_header is
+    begin
+      write(capture_f, le32(pcapng_block_shb_c) & le32(28)
+            & le32(16#1A2B3C4D#) & to_le(to_unsigned(1, 16))
+            & to_le(to_unsigned(0, 16))
+            & from_hex("ffffffffffffffff") & le32(28));
+    end procedure;
+
+    -- LINKTYPE_USER0, no snap length, if_tsresol = 9 (nanoseconds).
+    procedure capture_interface_description is
+    begin
+      write(capture_f, le32(pcapng_block_idb_c) & le32(32)
+            & to_le(to_unsigned(147, 16)) & to_le(to_unsigned(0, 16))
+            & le32(0)
+            & to_le(to_unsigned(9, 16)) & to_le(to_unsigned(1, 16))
+            & from_hex("09000000")
+            & le32(pcapng_opt_endofopt_c)
+            & le32(32));
+    end procedure;
+
+    procedure capture_block(t, ptr, len : natural) is
+      variable blk : byte_string(0 to len-1);
+    begin
+      for i in blk'range
+      loop
+        blk(i) := ring_byte(t, ptr + i);
+      end loop;
+      write(capture_f, blk);
+    end procedure;
+
     function log2(n : natural) return natural is
     begin
       for i in 0 to 30
@@ -764,6 +808,7 @@ begin
             severity failure;
         end if;
 
+        capture_block(t, rd(t), len);
         rd(t) := ptr_mod(t, rd(t) + len);
       end loop;
 
@@ -857,6 +902,12 @@ begin
     end procedure;
 
   begin
+    capture_section_header;
+    for t in 0 to track_count_c-1
+    loop
+      capture_interface_description;
+    end loop;
+
     done_o <= '0';
     apb_m <= transfer_idle(apb_cfg_c);
     wait until reset_n_i = '1';

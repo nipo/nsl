@@ -8,6 +8,7 @@ root:
     - nsl_amba.apb
     - nsl_amba.axi4_mm
     - nsl_amba.axi4_stream
+    - nsl_data.binary_io
     - nsl_data.bytestream
     - nsl_data.endian
     - nsl_data.text
