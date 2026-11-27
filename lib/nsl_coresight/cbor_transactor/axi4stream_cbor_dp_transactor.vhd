@@ -188,7 +188,9 @@ architecture rtl of axi4stream_cbor_dp_transactor is
   
   procedure log_state_change(r : regs_t; rin: regs_t) is  begin
     if c_print_logs then
+      -- synthesis translate_off
       nsl_simulation.logging.log_info("In " & state_to_string(r.state) & " => " & state_to_string(rin.state) & LF);
+      -- synthesis translate_on
     end if;
   end procedure;
   
@@ -303,7 +305,9 @@ architecture rtl of axi4stream_cbor_dp_transactor is
           rin.parser <= nsl_data.cbor.reset;
           rin.state  <= ST_RSP_ARRAY_HDR_PREP;
         else 
+          -- synthesis translate_off
           nsl_simulation.logging.log_warning("Expected CBOR array, draining frame");
+          -- synthesis translate_on
           rin.last  <= true;
           rin.state <= ST_ERROR_DRAIN;
         end if; 
@@ -338,7 +342,9 @@ architecture rtl of axi4stream_cbor_dp_transactor is
             -- wait for cycles. next item is a positive integer with the number
             -- of cycles to wait for
           else
+            -- synthesis translate_off
             nsl_simulation.logging.log_warning("Unhandled CBOR tag " & integer'image(tag) &" received, draining frame");
+            -- synthesis translate_on
             rin.last  <= false;
             rin.state <= ST_ERROR_DRAIN;
           end if;
@@ -388,7 +394,9 @@ architecture rtl of axi4stream_cbor_dp_transactor is
 
               rin.state <= ST_CMD_END;
             else
+              -- synthesis translate_off
               nsl_simulation.logging.log_warning("Unhandled tag contect for positive number received, draining frame");
+              -- synthesis translate_on
               rin.last  <= false;
               rin.state <= ST_ERROR_DRAIN;
             end if;
@@ -427,12 +435,16 @@ architecture rtl of axi4stream_cbor_dp_transactor is
                 rin.state <= ST_CMD_END;
               end if;
             else
+              -- synthesis translate_off
               nsl_simulation.logging.log_warning("Unhandled tag context for bytestring, draining frame");
+              -- synthesis translate_on
               rin.last  <= false;
               rin.state <= ST_ERROR_DRAIN;
             end if;
           else
+            -- synthesis translate_off
             nsl_simulation.logging.log_error("Received bytestring outside of tag, register undefined. Draining frame");
+            -- synthesis translate_on
             rin.last  <= false;
             rin.state <= ST_ERROR_DRAIN;
           end if;
@@ -451,12 +463,16 @@ architecture rtl of axi4stream_cbor_dp_transactor is
           if r.indefinite then
             rin.state <= ST_RSP_BREAK_PREP;
           else 
+            -- synthesis translate_off
             nsl_simulation.logging.log_warning("Found break code inside definite lenght array. Malformed command, draining frame");
+            -- synthesis translate_on
             rin.last  <= false;
             rin.state <= ST_ERROR_DRAIN;
           end if;
         else
+          -- synthesis translate_off
           nsl_simulation.logging.log_error("Received non-compliant command");
+          -- synthesis translate_on
           rin.last  <= false;
           rin.state <= ST_ERROR_DRAIN;
         end if;
@@ -794,7 +810,9 @@ architecture rtl of axi4stream_cbor_dp_transactor is
 
       when ST_CMD_CANCELLED =>
         if nsl_amba.axi4_stream.is_valid(stream_config_c, cmd_i) then
+          -- synthesis translate_off
           nsl_simulation.logging.log_info("[Cancelled command] Discarding data to write");
+          -- synthesis translate_on
           if r.cycle = 0 then
             rin.cycle <= 3;
             if r.word_count = 0 then
