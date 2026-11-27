@@ -62,10 +62,22 @@ begin
 
     constant fifo_depth_c : integer := 3;
 
+    -- Last header byte index. Header-less instances never use it, but
+    -- it keeps a valid range for them.
+    function header_last(length: natural) return natural is
+    begin
+      if length = 0 then
+        return 0;
+      end if;
+      return length - 1;
+    end function;
+
+    constant header_last_c : natural := header_last(header_length_c);
+
     type regs_t is
     record
       in_state : in_state_t;
-      in_header_left : integer range 0 to header_length_c-1;
+      in_header_left : integer range 0 to header_last_c;
       in_size : integer range 0 to 2**max_length_l2_c-1;
 
       fifo: byte_string(0 to fifo_depth_c-1);
@@ -104,7 +116,7 @@ begin
           rin.in_size <= 0;
           if header_length_c /= 0 then
             rin.in_state <= IN_HEADER;
-            rin.in_header_left <= header_length_c - 1;
+            rin.in_header_left <= header_last_c;
           else
             rin.in_state <= IN_DATA;
           end if;
@@ -119,7 +131,7 @@ begin
             end if;
 
             if packet_i.last = '1' then
-              rin.in_header_left <= header_length_c - 1;
+              rin.in_header_left <= header_last_c;
             end if;
           end if;
 
@@ -162,7 +174,7 @@ begin
             rin.in_size <= 0;
             if header_length_c /= 0 then
               rin.in_state <= IN_HEADER;
-              rin.in_header_left <= header_length_c - 1;
+              rin.in_header_left <= header_last_c;
             else
               rin.in_state <= IN_DATA;
             end if;
