@@ -107,8 +107,30 @@ package transceiver_utils is
       );
   end component;
 
+  -- Reset sequencer for one direction of a GTXE2 channel, see
+  -- gtxe2_reset_fsm.vhd
+  component gtxe2_reset_fsm is
+    generic(
+      settle_delay_c : natural;
+      timeout_delay_c : natural
+      );
+    port(
+      clock_i : in std_ulogic;
+      reset_n_i : in std_ulogic;
+
+      request_i : in std_ulogic;
+      pll_locked_i : in std_ulogic;
+      reset_done_i : in std_ulogic;
+
+      gt_reset_o : out std_ulogic;
+      user_ready_o : out std_ulogic;
+      done_o : out std_ulogic
+      );
+  end component;
+
   -- Reset sequencer for the shared PLLs of a GTPE2 common block, see
-  -- gtpe2_pll_reset_fsm.vhd
+  -- gtpe2_pll_reset_fsm.vhd. It suits the quad PLL of a GTXE2 common
+  -- block too: power up, then pulse the reset.
   component gtpe2_pll_reset_fsm is
     generic(
       delay500ns_c    : natural;
