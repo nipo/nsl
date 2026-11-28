@@ -426,7 +426,38 @@ Some features remain to be implemented:
 The current implementation has been tested on hardware along with the SGMII adapter and driver.
 Various data rates work, along with various PLL configurations.
 
-## Adapters
+## GTXE2 backend
+This wraps one `GTXE2_COMMON` and one `GTXE2_CHANNEL` per lane, on the
+series 7 parts that have GTX quads (Kintex-7, Zynq-7000 from the 7030
+up). It is meant for exploring a link rather than for carrying a
+protocol, and is scoped accordingly:
+
+* Lanes run from the quad PLL only, at one line rate, with an output
+  divider of 1 or 2: the receiver CDR setting depends on the divider,
+  and the backend only has the vendor's values for those two.
+* Lanes carry `ENCODING_PRBS`, from the channel's own generator and
+  checker (orders 7, 15, 23 and 31), or `ENCODING_RAW` 32-bit words,
+  `data_byte_count` 4.
+* The transceiver attributes are those the vendor's IBERT example
+  design sets for such rates, generated from it rather than from the
+  transceiver wizard.
+* Each lane presents its transmit clock (its `TXOUTCLK`) and its
+  receive clock (its recovered `RXOUTCLK`), two global buffers per lane,
+  so the far end needs no relation to the local reference.
+
+The configuration bus carries the DRP of every channel and of the
+common block, and registers for the channel ports a link is explored
+with at run time: per-direction resets, polarity, loopback, transmit
+driver (swing, pre- and post-cursor), equalizer (LPM or DFE), the
+overrides and holds of the adaptation loops, the adaptation monitor,
+CDR hold and eye scan reset; and status: reset done, quad PLL lock,
+buffer status, monitor output. A DRP access holds the bus until the
+port answers. The map is documented in the architecture.
+
+`analog_t` reaches no primitive input here either: the transmit driver
+starts at the vendor defaults and is set through the configuration
+bus.
+
 
 `cuff_adapter` bridges `nsl_cuff.protocol.cuff_code_vector` (10-bit
 8b/10b words) onto the lane records, using
