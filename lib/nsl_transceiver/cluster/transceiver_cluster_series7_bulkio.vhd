@@ -256,18 +256,28 @@ begin
   -- instantiates an input_delay_variable.
   idelayctrl_gen : if idelay_used_c generate
     signal s_delay_reset_n : std_ulogic;
+    signal s_delay_clock_buff : std_ulogic;
   begin
+
+    -- The reference of an IDELAYCTRL must come from a clock buffer, not
+    -- straight from the MMCM. Synthesis inserts one on its own only
+    -- while the design leaves it global buffers to infer.
+    delay_clock_buffer : nsl_clocking.distribution.clock_buffer
+      port map(
+        clock_i => s_delay_clock,
+        clock_o => s_delay_clock_buff
+        );
 
     delay_reset_sync : nsl_clocking.async.async_edge
       port map(
-        clock_i => s_delay_clock,
+        clock_i => s_delay_clock_buff,
         data_i  => s_domain_a_pll_locked,
         data_o  => s_delay_reset_n
         );
 
     delay_ref_inst : nsl_io.delay.delay_reference
       port map (
-        clock_i   => s_delay_clock,
+        clock_i   => s_delay_clock_buff,
         reset_n_i => s_delay_reset_n,
         ready_o   => s_delay_rdy
         );
