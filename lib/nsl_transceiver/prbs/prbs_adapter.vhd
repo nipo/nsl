@@ -190,8 +190,18 @@ begin
     signal lane_locked_s : std_ulogic_vector(0 downto 0);
     signal lane_error_count_s, lane_word_count_s : word_t;
     signal crossed_error_s, crossed_word_s : word_t;
+    signal lane_reset_n_s : std_ulogic;
 
   begin
+
+    -- The bus reset asserts at once, and releases on an edge of the
+    -- lane clock.
+    lane_reset: nsl_clocking.async.async_edge
+      port map(
+        clock_i => lane_clock_i(i),
+        data_i => reset_n_i,
+        data_o => lane_reset_n_s
+        );
 
     control_s <= r.restart_toggle(i) & r.force_toggle(i)
                  & std_ulogic_vector(r.rx_select(i)(mode_width_c-1 downto 0))
@@ -215,13 +225,13 @@ begin
       signal seen_s : std_ulogic_vector(1 downto 0);
     begin
 
-      edge: process(lane_clock_i(i), reset_n_i) is
+      edge: process(lane_clock_i(i), lane_reset_n_s) is
       begin
         if rising_edge(lane_clock_i(i)) then
           seen_s <= crossed_s(control_width_c-1 downto control_width_c-2);
         end if;
 
-        if reset_n_i = '0' then
+        if lane_reset_n_s = '0' then
           seen_s <= "00";
         end if;
       end process;
@@ -257,7 +267,7 @@ begin
     -- wrap: a reader differences two reads, which is also what makes
     -- them safe to carry out of this domain, since a gray coded
     -- crossing is only sound for a value moving one step at a time.
-    counters: process(lane_clock_i(i), reset_n_i) is
+    counters: process(lane_clock_i(i), lane_reset_n_s) is
     begin
       if rising_edge(lane_clock_i(i)) then
         if rx_m_i(i).prbs_locked = '1' then
@@ -269,7 +279,7 @@ begin
         end if;
       end if;
 
-      if reset_n_i = '0' then
+      if lane_reset_n_s = '0' then
         lane_word_count_s <= (others => '0');
         lane_error_count_s <= (others => '0');
       end if;

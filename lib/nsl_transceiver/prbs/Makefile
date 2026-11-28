@@ -10,3 +10,4 @@ deps += nsl_data.prbs
 deps += nsl_data.endian
 deps += nsl_amba.apb
 deps += nsl_clocking.interdomain
+deps += nsl_clocking.async
