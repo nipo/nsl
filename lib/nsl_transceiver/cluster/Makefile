@@ -50,6 +50,9 @@ deps += nsl_data.endian
 endif
 endif
 
+# Series 7 parts with GTX quads, as their part names start.
+gtxe2_parts := xc7z030% xc7z035% xc7z045% xc7z100% xc7k% xq7z030% xq7z045% xq7z100% xq7k%
+
 ifeq ($(hwdep),xilinx)
 
 deps += nsl_data.bytestream
@@ -71,6 +74,12 @@ endif
 
 ifneq ($(filter artix7%,$(family)),)
 vhdl-sources += transceiver_cluster_gtpe2.vhd
+endif
+
+# The GTX quads of the series 7 parts that have them.
+ifneq ($(filter $(gtxe2_parts),$(target_part)),)
+vhdl-sources += transceiver_cluster_gtxe2.vhd
+deps += nsl_amba.apb
 endif
 
 # The bulk IO backend only needs the I/O SERDES every Series 7 family
