@@ -18,10 +18,19 @@ ifneq ($(filter artix7%,$(family)),)
 vhdl-sources += target_gtpe2.vhd
 endif
 
+# Series 7 parts with GTX quads, as their part names start: their
+# body knows the clocks of the quads as well as the one of the bulk IO
+# backend.
+gtxe2_parts := xc7z030% xc7z035% xc7z045% xc7z100% xc7k% xq7z030% xq7z045% xq7z100% xq7k%
+
+ifneq ($(filter $(gtxe2_parts),$(target_part)),)
+vhdl-sources += target_gtxe2.vhd
+else
 # Series 7 families without a transceiver cluster: only the bulk IO
 # backend, and its single reference clock.
 ifneq ($(filter kintex7% virtex7% zynq7% spartan7%,$(family)),)
 vhdl-sources += target_series7_serdes.vhd
+endif
 endif
 
 ifneq ($(filter zynqusp%,$(family)),)
