@@ -13,7 +13,8 @@ use work.ef_stream_tb.all;
 
 -- Several talkers, merged by a funnel, into one listener.  Every
 -- fragment at the listener output is checked against the records
--- sent.
+-- sent.  Talkers 0 and 1 are told of records dropped upstream before
+-- some records, which the listener reports as drop counts.
 entity loopback_harness is
   generic(
     w_c: positive
@@ -71,6 +72,16 @@ architecture beh of loopback_harness is
     return 0;
   end function;
 
+  -- Records dropped upstream right before record rec of a talker.
+  function drops_before(talker, rec: natural) return natural
+  is
+  begin
+    if talker <= 1 and rec mod 4 = 3 then
+      return rec mod 3 + 1;
+    end if;
+    return 0;
+  end function;
+
   function stream_ids return avtp_stream_id_vector
   is
     variable ret: avtp_stream_id_vector(0 to talker_count_c-1);
@@ -100,6 +111,7 @@ architecture beh of loopback_harness is
   type timestamp_vector is array(natural range <>) of timestamp_t;
 
   signal ts_s : timestamp_vector(0 to talker_count_c-1);
+  signal drop_s : std_ulogic_vector(0 to talker_count_c-1);
   signal rec_m, talker_m : master_vector(0 to talker_count_c-1);
   signal rec_s, talker_s : slave_vector(0 to talker_count_c-1);
   signal funnel_m, frag_m : master_t;
@@ -119,6 +131,7 @@ begin
     begin
       rec_m(i) <= transfer_defaults(cfg_c);
       ts_s(i) <= timestamp_zero_c;
+      drop_s(i) <= '0';
 
       wait until reset_n_i = '1';
       wait until falling_edge(clock_i);
@@ -134,6 +147,18 @@ begin
             wait until falling_edge(clock_i);
           end loop;
         end loop;
+
+        -- Drops, on consecutive cycles or not
+        for d in 1 to drops_before(i, k)
+        loop
+          drop_s(i) <= '1';
+          wait until falling_edge(clock_i);
+          if d mod 2 = 0 then
+            drop_s(i) <= '0';
+            wait until falling_edge(clock_i);
+          end if;
+        end loop;
+        drop_s(i) <= '0';
 
         if i = producer_c and k mod 5 = 2 then
           -- Shorter than the timestamp prefix, dropped by the talker
@@ -170,6 +195,7 @@ begin
 
         stream_id_i => talker_id_c(i),
         timestamp_i => ts_s(i),
+        drop_i => drop_s(i),
 
         in_i => rec_m(i),
         in_o => rec_s(i),
@@ -286,7 +312,7 @@ begin
                      first => off(t) = 0,
                      last => off(t) + len = size,
                      abort => false,
-                     drop_count => 0,
+                     drop_count => drops_before(talker, rec(t)),
                      ts => ts_of(t, rec(t)),
                      payload => pattern(t, rec(t), size)(off(t) to off(t) + len - 1));
       fragments := fragments + 1;

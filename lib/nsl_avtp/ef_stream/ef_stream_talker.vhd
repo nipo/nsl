@@ -23,6 +23,7 @@ entity ef_stream_talker is
 
     stream_id_i : in avtp_stream_id_t;
     timestamp_i : in nsl_time.timestamp.timestamp_t;
+    drop_i : in std_ulogic := '0';
 
     in_i : in nsl_amba.axi4_stream.master_t;
     in_o : out nsl_amba.axi4_stream.slave_t;
@@ -35,7 +36,7 @@ end entity;
 -- The fragmenter side cuts input records into fragments, pushes
 -- fragment payload to a data FIFO (last set on the fragment's final
 -- beat) and, when a fragment is complete, its descriptor (length,
--- flags, timestamp) to a descriptor FIFO.  The emitter side pops a
+-- flags, timestamp, records dropped before) to a descriptor FIFO.  The emitter side pops a
 -- descriptor, sends the AVTP header, then forwards the fragment
 -- payload from the data FIFO.  Since every fragment boundary is a
 -- beat boundary (max_payload_c is a multiple of W) and the header is
@@ -52,8 +53,9 @@ architecture beh of ef_stream_talker is
 
   constant data_cfg_c : config_t := config(w_c, keep => w_c > 1, last => true);
 
-  -- Descriptor: length (2), flags (1), seconds (4), nanoseconds (4).
-  constant desc_length_c : natural := 11;
+  -- Descriptor: length (2), flags (1), seconds (4), nanoseconds (4),
+  -- records dropped before the record, on its first fragment (2).
+  constant desc_length_c : natural := 13;
   constant desc_cfg_c : config_t := config(desc_length_c, last => false);
 
   type desc_t is
@@ -62,6 +64,7 @@ architecture beh of ef_stream_talker is
     first: boolean;
     last: boolean;
     timestamp: timestamp_t;
+    drops: unsigned(15 downto 0);
   end record;
 
   function desc_pack(d: desc_t) return byte_string
@@ -73,6 +76,7 @@ architecture beh of ef_stream_talker is
     ret(2)(1) := to_logic(d.last);
     ret(3 to 6) := to_be(d.timestamp.second);
     ret(7 to 10) := to_be(resize(d.timestamp.nanosecond, 32));
+    ret(11 to 12) := to_be(d.drops);
     return ret;
   end function;
 
@@ -87,6 +91,7 @@ architecture beh of ef_stream_talker is
     ret.timestamp.abs_change := '0';
     ret.timestamp.second := from_be(xb(3 to 6));
     ret.timestamp.nanosecond := resize(from_be(xb(7 to 10)), 30);
+    ret.drops := from_be(xb(11 to 12));
     return ret;
   end function;
 
@@ -134,6 +139,10 @@ architecture beh of ef_stream_talker is
     frag_first: boolean;
     frag_beats: natural range 0 to frag_beats_c-1;
     frag_len: unsigned(15 downto 0);
+    -- Records dropped upstream since the last record start, and before
+    -- the record being cut.
+    drops: unsigned(15 downto 0);
+    record_drops: unsigned(15 downto 0);
   end record;
 
   type emit_state_t is (
@@ -171,10 +180,21 @@ architecture beh of ef_stream_talker is
     taken: boolean;
   end record;
 
+  -- Drops pending, including one signaled this cycle, saturating.
+  function drops_pending(r: frag_regs_t; drop: std_ulogic) return unsigned
+  is
+  begin
+    if drop = '1' and r.drops /= (r.drops'range => '1') then
+      return r.drops + 1;
+    end if;
+    return r.drops;
+  end function;
+
   function frag_comb(r: frag_regs_t;
                      beat: master_t;
                      data_ready, desc_ready: boolean;
-                     ts: timestamp_t) return frag_comb_t
+                     ts: timestamp_t;
+                     drop: std_ulogic) return frag_comb_t
   is
     constant n: natural := beat_bytes(in_config_c, beat);
     constant valid: boolean := is_valid(in_config_c, beat);
@@ -191,6 +211,11 @@ architecture beh of ef_stream_talker is
     ret.desc.length := r.frag_len + n;
     ret.desc.first := r.frag_first;
     ret.desc.last := last;
+    if r.record_start then
+      ret.desc.drops := drops_pending(r, drop);
+    else
+      ret.desc.drops := r.record_drops;
+    end if;
     if not producer_timestamp_c and r.record_start then
       ret.desc.timestamp := ts;
     else
@@ -206,6 +231,7 @@ architecture beh of ef_stream_talker is
         ret.desc.first := true;
         ret.desc.last := true;
         ret.desc.timestamp := ts_from_prefix(prefix);
+        ret.desc.drops := drops_pending(r, drop);
         if r.prefix_left = 0 and last and n = w_c then
           -- Zero-length record
           ret.in_ready := desc_ready;
@@ -281,16 +307,18 @@ begin
     end if;
   end process;
 
-  transition: process(r, in_i, data_w_s, desc_w_s, timestamp_i,
+  transition: process(r, in_i, data_w_s, desc_w_s, timestamp_i, drop_i,
                       desc_r_m, data_r_m, out_i, stream_id_i) is
     variable fc: frag_comb_t;
     variable d: desc_t;
+    variable rseq: unsigned(31 downto 0);
   begin
     fc := frag_comb(r.frag, in_i,
                     is_ready(data_cfg_c, data_w_s),
                     is_ready(desc_cfg_c, desc_w_s),
-                    timestamp_i);
+                    timestamp_i, drop_i);
     rin <= r;
+    rin.frag.drops <= drops_pending(r.frag, drop_i);
 
     case r.frag.state is
       when FRAG_RESET =>
@@ -298,6 +326,8 @@ begin
         rin.frag.frag_first <= true;
         rin.frag.frag_beats <= 0;
         rin.frag.frag_len <= (others => '0');
+        rin.frag.drops <= (others => '0');
+        rin.frag.record_drops <= (others => '0');
         rin.frag.prefix_left <= prefix_beats_c-1;
         if producer_timestamp_c then
           rin.frag.state <= FRAG_PREFIX;
@@ -310,6 +340,10 @@ begin
           rin.frag.prefix <= r.frag.prefix(w_c to prefix_length_c-1) & bytes(in_config_c, in_i);
           if is_last(in_config_c, in_i) then
             rin.frag.prefix_left <= prefix_beats_c-1;
+            if fc.desc_valid then
+              -- Zero-length record
+              rin.frag.drops <= (others => '0');
+            end if;
           elsif r.frag.prefix_left = 0 then
             rin.frag.ts <= fc.desc.timestamp;
             rin.frag.prefix_left <= prefix_beats_c-1;
@@ -324,6 +358,8 @@ begin
           rin.frag.record_start <= false;
           if r.frag.record_start then
             rin.frag.ts <= fc.desc.timestamp;
+            rin.frag.record_drops <= fc.desc.drops;
+            rin.frag.drops <= (others => '0');
           end if;
 
           if fc.data_last then
@@ -354,14 +390,20 @@ begin
       when EMIT_IDLE =>
         if is_valid(desc_cfg_c, desc_r_m) then
           d := desc_unpack(bytes(desc_cfg_c, desc_r_m));
+          rseq := r.emit.record_sequence;
+          if d.first then
+            rseq := rseq + d.drops;
+          end if;
           rin.emit.header <= to_bytes(header_make(d, stream_id_i,
                                                   r.emit.frame_sequence,
-                                                  r.emit.record_sequence));
+                                                  rseq));
           rin.emit.header_left <= header_beats_c-1;
           rin.emit.has_data <= d.length /= 0;
           rin.emit.frame_sequence <= r.emit.frame_sequence + 1;
           if d.last then
-            rin.emit.record_sequence <= r.emit.record_sequence + 1;
+            rin.emit.record_sequence <= rseq + 1;
+          else
+            rin.emit.record_sequence <= rseq;
           end if;
           rin.emit.state <= EMIT_HEADER;
         end if;
@@ -392,13 +434,13 @@ begin
     desc_r_s <= accept(desc_cfg_c, r.emit.state = EMIT_IDLE);
   end process;
 
-  mealy: process(r, in_i, data_w_s, desc_w_s, timestamp_i, data_r_m, out_i) is
+  mealy: process(r, in_i, data_w_s, desc_w_s, timestamp_i, drop_i, data_r_m, out_i) is
     variable fc: frag_comb_t;
   begin
     fc := frag_comb(r.frag, in_i,
                     is_ready(data_cfg_c, data_w_s),
                     is_ready(desc_cfg_c, desc_w_s),
-                    timestamp_i);
+                    timestamp_i, drop_i);
 
     in_o <= accept(in_config_c, fc.in_ready);
     data_w_m <= transfer(data_cfg_c,
