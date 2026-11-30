@@ -83,6 +83,73 @@ package gearbox is
       out_o       : out std_ulogic_vector(0 to output_width_c - 1);
       valid_o   : out std_ulogic      
       );
-  end component;  
+  end component;
+
+  -- Constant-width gearbox to a wider word, any ratio
+  --
+  -- Bit ordering is left-to-right (index 0 is first/leftmost bit) on
+  -- both sides.
+  --
+  -- An input word is taken on every cycle in_valid_i is high; there
+  -- is no backpressure. A complete output word is presented on out_o
+  -- with out_valid_o high for one cycle, one cycle after the input
+  -- word that completed it. With an input word every cycle, output
+  -- words come at the rate input_width_c / output_width_c of the
+  -- clock, e.g. four cycles out of five for 8 bits to 10.
+  --
+  -- After reset, the first output word starts with the first input
+  -- bit; word boundaries are not aligned to anything else.
+  --
+  -- Constraint: input_width_c <= output_width_c
+  component gearbox_widen is
+    generic(
+      input_width_c : positive;
+      output_width_c : positive
+      );
+    port(
+      clock_i : in std_ulogic;
+      reset_n_i : in std_ulogic;
+
+      in_i : in std_ulogic_vector(0 to input_width_c - 1);
+      in_valid_i : in std_ulogic := '1';
+
+      out_o : out std_ulogic_vector(0 to output_width_c - 1);
+      out_valid_o : out std_ulogic
+      );
+  end component;
+
+  -- Constant-width gearbox to a narrower word, any ratio
+  --
+  -- Bit ordering is left-to-right (index 0 is first/leftmost bit) on
+  -- both sides.
+  --
+  -- in_ready_o only depends on the internal state. An input word is
+  -- taken on cycles where both in_valid_i and in_ready_o are high. An
+  -- output word is presented with out_valid_o high one cycle after
+  -- the bits it needs were taken; there is no backpressure on the
+  -- output. With an input word always available, there is an output
+  -- word every cycle, and an input word is taken at the rate
+  -- output_width_c / input_width_c of the clock, e.g. four cycles out
+  -- of five for 10 bits to 8. Without input, out_valid_o falls once
+  -- the bits still held do not make a word.
+  --
+  -- Constraint: input_width_c >= output_width_c
+  component gearbox_narrow is
+    generic(
+      input_width_c : positive;
+      output_width_c : positive
+      );
+    port(
+      clock_i : in std_ulogic;
+      reset_n_i : in std_ulogic;
+
+      in_i : in std_ulogic_vector(0 to input_width_c - 1);
+      in_valid_i : in std_ulogic := '1';
+      in_ready_o : out std_ulogic;
+
+      out_o : out std_ulogic_vector(0 to output_width_c - 1);
+      out_valid_o : out std_ulogic
+      );
+  end component;
 
 end package gearbox;

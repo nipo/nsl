@@ -375,6 +375,9 @@ projects:
   - name: gaussian
     path: gaussian
     tags: [ghdl, yavs, simulation]
+  - name: gearbox_widen_narrow
+    path: gearbox/widen_narrow
+    tags: [ghdl, yavs, simulation]
   - name: gray
     path: gray
     tags: [ghdl, yavs, simulation]
