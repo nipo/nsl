@@ -36,6 +36,8 @@ begin
   gen_scenarios : for i in 0 to nbr_scenario-1 generate
     signal input_s, output_s, out_paced_s: bus_t;
     signal overrun_s : std_ulogic;
+    signal free_s : unsigned(word_count_l2_c downto 0);
+    shared variable min_free_v : integer := word_count_c;
     shared variable master_q, slave_q, check_q : frame_queue_root_t;
     shared variable pkt_send_cnt_v : integer := 0;
     shared variable index_v, nbr_dropped_pkts_v, nbr_of_pkts_v : integer := 0;
@@ -90,6 +92,12 @@ begin
     wait for 10000 ns;
     get_queue_size("Slave", slave_q); 
     get_queue_size("Check", check_q);
+    assert free_s = word_count_c
+      report "Free space not back to the FIFO size once drained"
+      severity failure;
+    assert min_free_v < 2 * config_c(i).data_width + word_count_c / 4
+      report "Free space never fell while the FIFO overran"
+      severity failure;
     log_info("INFO: Asser queue equal scenario : " & to_string(i));
     frame_queue_assert_equal(cfg => config_c(i),
                              a => slave_q,
@@ -124,6 +132,19 @@ begin
         end if;
       end if;
       index_v := index_v + 1;
+    end if;
+  end process;
+
+  free_proc: process is
+  begin
+    wait until rising_edge(in_clock_s);
+    if in_reset_n_s = '1' then
+      assert free_s <= word_count_c
+        report "Free space beyond the FIFO size"
+        severity failure;
+      if to_integer(free_s) < min_free_v then
+        min_free_v := to_integer(free_s);
+      end if;
     end if;
   end process;
 
@@ -175,7 +196,8 @@ begin
       out_o => output_s.m,
       out_i => output_s.s,
 
-      overrun_o => overrun_s
+      overrun_o => overrun_s,
+      in_free_o => free_s
       );
   end generate;
 

@@ -132,6 +132,9 @@ package stream_fifo is
   end component;
   -- Asynchronous AXI4-Stream FIFO designed to transfer full packets between two independent clock domains.
   -- No back-pressure on the input interface is generated, if the fifo is overrun the entire pkt is dropped.
+  -- word_count_l2_c is the log2 of the size in bytes.  in_free_o is the
+  -- space left after the packet being written, in bytes, seen from the
+  -- input clock domain: it lags reads, never overstates.
   component axi4_stream_async_packet_drop_fifo is
     generic (
         config_c        : nsl_amba.axi4_stream.config_t;
@@ -151,8 +154,9 @@ package stream_fifo is
         out_o : out nsl_amba.axi4_stream.master_t;
         
         -- Validation port
-        overrun_o : out std_ulogic
+        overrun_o : out std_ulogic;
 
+        in_free_o : out unsigned(word_count_l2_c downto 0)
     );
   end component;
 

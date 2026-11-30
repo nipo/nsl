@@ -26,8 +26,10 @@ entity axi4_stream_async_packet_drop_fifo is
         out_o : out master_t;
 
         -- Validation port
-        overrun_o : out std_ulogic
+        overrun_o : out std_ulogic;
 
+        -- Free space, bytes, input clock domain
+        in_free_o : out unsigned(word_count_l2_c downto 0)
     );
 end entity;
 
@@ -262,6 +264,17 @@ begin
              is_last(config_c, in_i) and
              not (do_write_s and r.write_overrun = '0' and error_i = '0'));
         in_o <= accept(config_c, r.in_state /= IN_RESET); -- No back pressure, if overrun packet is dropped.
+
+        -- Space left behind the frame being written, against the read
+        -- pointer as last seen in this domain: never more than actual.
+        free: process (r, right_rptr_wrap_s, right_rptr_resync_s) is
+            variable used : unsigned(ptr_t'length downto 0);
+        begin
+            used := (r.wptr_sp_wrap & r.wptr_sp) - (right_rptr_wrap_s & right_rptr_resync_s);
+            in_free_o <= resize((to_unsigned(2 ** ptr_t'length, used'length + 1) - used)
+                                * to_unsigned(config_c.data_width, word_count_l2_c + 1),
+                                in_free_o'length);
+        end process;
     end block;
 
     inter_domain_ptr_resync : block 
