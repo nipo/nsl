@@ -55,6 +55,20 @@ deps += nsl_math.arith
 deps += nsl_data.text
 endif
 
+ifneq ($(filter zynqusp% kintexusp% virtexusp% artixusp%,$(family)),)
+vhdl-sources := $(filter-out pll_basic_simulation.vhd,$(vhdl-sources))
+
+vhdl-sources += pll_backend.pkg.vhd
+vhdl-sources += pll_config_xcusp.vhd
+deps += nsl_hwconfig.ultrascaleplus_config
+
+vhdl-sources += pll_backend_xcusp.vhd
+vhdl-sources += pll_multi_xcusp.vhd
+vhdl-sources += pll_basic.vhd
+deps += nsl_math.arith
+deps += nsl_data.text
+endif
+
 ifneq ($(filter lattice-ecp5,$(hwdep)),)
 vhdl-sources += pll_backend.pkg.vhd
 vhdl-sources += pll_backend_ecp5.vhd
