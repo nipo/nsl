@@ -1,0 +1,28 @@
+name: mii_sgmii_axi4_stream
+
+root:
+  name: top
+  deps:
+    - nsl_simulation.driver
+    - nsl_mii.sgmii
+    - nsl_mii.flit
+    - nsl_amba.axi4_stream
+    - nsl_line_coding.ibm_8b10b
+    - nsl_data.bytestream
+    - nsl_data.text
+  sources:
+    - file_type: vhdl
+      files:
+        - src/tb.vhd
+
+output:
+  - name: simulation
+    topcell: tb
+    filter_vars:
+      hwdep: simulation
+    backend_config:
+      gbs.builtin.ghdl:
+        success_regex: "Terminating with error level: 0"
+    outputs:
+      - type: simulation-log
+        path: simulation.log

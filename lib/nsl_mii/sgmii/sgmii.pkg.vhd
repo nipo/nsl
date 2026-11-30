@@ -1,7 +1,7 @@
 library ieee;
 use ieee.std_logic_1164.all;
 
-library nsl_line_coding, nsl_io, nsl_bnoc;
+library nsl_line_coding, nsl_io, nsl_bnoc, nsl_amba;
 use nsl_line_coding.ibm_8b10b.all;
 use nsl_io.diff.all;
 
@@ -81,6 +81,45 @@ package sgmii is
       tx_o : out nsl_bnoc.committed.committed_ack
       );
   end component sgmii_driver;
+
+  -- sgmii_driver with AXI4-Stream frames, in nsl_mii.flit.axi4_flit_cfg
+  -- (one byte per beat, last, one user bit), on clock_i.
+  --
+  -- tx_i takes the frame from its destination address to its FCS
+  -- included, preamble and SFD are added. A frame must come in
+  -- without gaps once started: a missing byte ends it on the line.
+  -- user(0) on transmit is ignored, the PCS has no error propagation.
+  -- While link_up_o is low, frames are accepted and discarded whole:
+  -- a frame offered then is dropped to its last beat even if the link
+  -- comes up meanwhile, and one the link drops under is truncated.
+  --
+  -- rx_o yields one packet per frame received with a valid preamble,
+  -- without preamble and SFD, FCS included and unchecked. user(0) is
+  -- high on every beat once an error was seen in the frame, and is
+  -- final on the last beat. rx_i must keep up with the line: there
+  -- are three bytes of buffering, a frame that overruns them is
+  -- flagged in error.
+  component sgmii_axi4_stream_driver is
+    generic (
+      sgmii_mode_c : boolean := false;
+      link_timer_c : natural := 0
+      );
+    port (
+      reset_n_i : in std_ulogic;
+      clock_i : in std_ulogic;
+
+      sgmii_o : out sgmii_m2p_t;
+      sgmii_i : in  sgmii_p2m_t;
+
+      link_up_o : out std_ulogic;
+
+      rx_o : out nsl_amba.axi4_stream.master_t;
+      rx_i : in  nsl_amba.axi4_stream.slave_t;
+
+      tx_i : in  nsl_amba.axi4_stream.master_t;
+      tx_o : out nsl_amba.axi4_stream.slave_t
+      );
+  end component;
 
   component sgmii_pcs_rx is
     port(
