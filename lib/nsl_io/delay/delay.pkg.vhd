@@ -67,9 +67,19 @@ package delay is
   -- How long a tap is, and how many there are, belong to the family.  A
   -- design that needs a known position walks to the mark and counts
   -- from there.
+  --
+  -- shift_i, mark_o and reset_n_i belong to clock_i.  line_clock_i is
+  -- the clock the line itself is updated on, for families that
+  -- require one other than clock_i; others ignore it.  On UltraScale /
+  -- UltraScale+, it must be the divided clock of the deserializer the
+  -- line feeds (serdes_ddr10_input gearbox_clock_i), and be at least
+  -- as fast as clock_i: the line then reaches the tap mark_o tells
+  -- about a few line clock cycles after the shift.  That family has
+  -- 512 taps.
   component input_delay_variable is
     port(
       clock_i : in std_ulogic;
+      line_clock_i : in std_ulogic := '0';
       reset_n_i : in std_ulogic;
       mark_o : out std_ulogic;
       shift_i : in std_ulogic;

@@ -14,6 +14,7 @@ use ieee.std_logic_1164.all;
 entity input_delay_variable is
   port(
     clock_i : in std_ulogic;
+    line_clock_i : in std_ulogic := '0';
     reset_n_i : in std_ulogic;
     mark_o : out std_ulogic;
     shift_i : in std_ulogic;
