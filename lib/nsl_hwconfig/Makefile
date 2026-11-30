@@ -10,8 +10,8 @@ ifneq ($(filter xc7%,$(target_part)),)
 packages += xc7_config
 endif
 
-ifneq ($(filter zynqusp%,$(family)),)
-packages += xc7_config # FIXME: add new config for ZynqUSP
+ifneq ($(filter zynqusp% kintexusp% virtexusp% artixusp%,$(family)),)
+packages += ultrascaleplus_config
 endif
 
 endif

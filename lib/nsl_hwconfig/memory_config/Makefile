@@ -5,7 +5,7 @@ vhdl-sources += memory_config.pkg.vhd
 ifneq ($(filter gowin,$(hwdep)),)
 vhdl-sources += memory_config_gowin.vhd
 else
-ifneq ($(filter xc6s%,$(target_part))$(filter xc7%,$(target_part)),)
+ifneq ($(filter xc6s%,$(target_part))$(filter xc7%,$(target_part)),$(filter zynqusp% kintexusp% virtexusp% artixusp%,$(family)),)
 vhdl-sources += memory_config_xilinx_lut6.vhd
 else
 ifneq ($(filter lattice-ecp5,$(hwdep))$(filter lattice-machxo2,$(hwdep))$(filter lattice-nexus,$(hwdep)),)
