@@ -107,7 +107,10 @@ package delay is
       -- tap scored is at index kernel_c'length / 2.  The center of the
       -- best scoring taps is retained, however narrow the eye is.
       -- Scores of a line with fewer taps than the kernel alias.
-      kernel_c: nsl_math.int_ext.integer_vector := (1, 2, 3, 2, 1)
+      kernel_c: nsl_math.int_ext.integer_vector := (1, 2, 3, 2, 1);
+      -- Largest tap count of the delay line driven, sizes the position
+      -- counters. 512 for UltraScale / UltraScale+ lines.
+      delay_tap_count_max_c: positive := 256
       );
     port(
       clock_i : in std_ulogic;

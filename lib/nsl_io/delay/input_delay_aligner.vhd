@@ -27,7 +27,8 @@ entity input_delay_aligner is
   generic(
     stabilization_cycle_c: integer := 8;
     stabilization_delay_c: integer := 8;
-    kernel_c: nsl_math.int_ext.integer_vector := (1, 2, 3, 2, 1)
+    kernel_c: nsl_math.int_ext.integer_vector := (1, 2, 3, 2, 1);
+    delay_tap_count_max_c: positive := 256
     );
   port(
     clock_i : in std_ulogic;
@@ -46,7 +47,7 @@ end entity;
 
 architecture beh of input_delay_aligner is
 
-  constant delay_step_count_c : integer := 256;
+  constant delay_step_count_c : integer := delay_tap_count_max_c;
   constant stabilization_max_c : integer := nsl_math.arith.align_up(nsl_math.arith.max(stabilization_cycle_c, stabilization_delay_c));
 
   constant kernel_length_c : integer := kernel_c'length;
