@@ -143,11 +143,15 @@ package sgmii is
       );
   end component;
 
+  -- Component mainly used for simulation since nsl_transceiver/cluster
+  -- is the preferred instantiation method. Some backends need an extra
+  -- clock (Ultrascale+) due to SERDES needing an 8:10 gearbox
   component sgmii_serdes_backend is
     port (
       reset_n_i : in std_ulogic;
       clock125_i : in std_ulogic;
       clock625_i : in std_ulogic;
+      clock156_i : in std_ulogic := '0';
 
       sgmii_i : in  sgmii_m2p_t;
       sgmii_o : out sgmii_p2m_t;
