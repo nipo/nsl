@@ -648,6 +648,9 @@ projects:
   - name: mii_sgmii_channel
     path: mii/sgmii_channel
     tags: [ghdl, yavs, simulation, slow]
+  - name: mii_sgmii_axi4_stream
+    path: mii/sgmii_axi4_stream
+    tags: [ghdl, yavs, simulation]
   - name: manchester_recovery
     path: manchester/recovery
     tags: [ghdl, yavs, simulation]
