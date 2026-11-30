@@ -8,6 +8,7 @@ entity serdes_ddr10_input is
   port(
     bit_clock_i : in std_ulogic;
     word_clock_i : in std_ulogic;
+    gearbox_clock_i : in std_ulogic := '0';
     reset_n_i : in std_ulogic;
 
     serial_i : in std_ulogic;
