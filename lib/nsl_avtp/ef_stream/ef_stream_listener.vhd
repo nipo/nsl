@@ -154,13 +154,18 @@ architecture beh of ef_stream_listener is
                            st: track_state_t) return pcapng_fragment_header_t
   is
     variable ret: pcapng_fragment_header_t := pcapng_fragment_header_null_c;
+    variable gap: unsigned(31 downto 0);
   begin
     ret.track := to_unsigned(track, ret.track'length);
     ret.first := h.first;
     ret.last := h.last;
     ret.length := h.length;
     if h.first and st.rseq_valid then
-      ret.drop_count := h.record_sequence - st.next_rseq;
+      gap := h.record_sequence - st.next_rseq;
+      -- A record sequence going backwards is a talker restart
+      if gap(gap'left) = '0' then
+        ret.drop_count := gap;
+      end if;
     end if;
     if h.first and h.tv then
       ret.timestamp := h.timestamp;

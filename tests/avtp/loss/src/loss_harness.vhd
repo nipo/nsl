@@ -13,8 +13,9 @@ use work.ef_stream_tb.all;
 
 -- A talker feeds a listener through a relay that drops, pads and
 -- truncates selected AVTPDUs, and injects crafted ones (unknown
--- stream, invalid header, short frame, second stream, talker
--- restart, record sequence mismatch).  The listener output is checked
+-- stream, invalid header, short frame, second stream, first
+-- fragment while a record is open, record sequence mismatch, talker
+-- restart).  The listener output is checked
 -- against an explicit list of expected fragments.
 entity loss_harness is
   generic(
@@ -182,13 +183,16 @@ begin
 
         when 14 =>
           put(crafted(id_a_c, 15, 9, true, false, pattern(5, 9, 4)));
-          -- Talker restart
+          -- First fragment while a record is open
           put(crafted(id_a_c, 16, 10, true, true, pattern(5, 10, 4)));
           put(crafted(id_a_c, 17, 11, true, false, pattern(5, 11, 4)));
           -- Record sequence mismatch
           put(crafted(id_a_c, 18, 12, false, false, pattern(5, 12, 4)));
           put(crafted(id_a_c, 19, 11, false, true, pattern(5, 11, 4)));
           put(padded(crafted(id_a_c, 20, 13, true, true, pattern(5, 13, 4)), 46));
+          -- Talker restart, sequences back to 0, then R1 lost
+          put(crafted(id_a_c, 0, 0, true, true, pattern(5, 0, 4)));
+          put(crafted(id_a_c, 1, 2, true, true, pattern(5, 2, 4)));
 
         when others =>
           null;
@@ -295,13 +299,16 @@ begin
     expect_abort(0);
     -- Crafted: R8 truncated, counted lost
     expect(0, true, false, 1, ts_of(5, 9), pattern(5, 9, 4));
-    -- Talker restart
+    -- First fragment while a record is open
     expect_abort(0);
     expect(0, true, true, 2, ts_of(5, 10), pattern(5, 10, 4));
     expect(0, true, false, 0, ts_of(5, 11), pattern(5, 11, 4));
     -- Record sequence mismatch, following continuation dropped
     expect_abort(0);
     expect(0, true, true, 2, ts_of(5, 13), pattern(5, 13, 4));
+    -- Talker restart, then a gap
+    expect(0, true, true, 0, ts_of(5, 0), pattern(5, 0, 4));
+    expect(0, true, true, 1, ts_of(5, 2), pattern(5, 2, 4));
 
     checked_s <= true;
     for c in 0 to 500
@@ -311,8 +318,9 @@ begin
 
     -- Unknown stream, bad subtype, short frame
     assert_equal("W" & integer'image(w_c) & " unknown count", unknown_count_s, 3, failure);
-    -- F3, F6 gaps, F9, F10, F14 short, restart, record sequence mismatch
-    assert_equal("W" & integer'image(w_c) & " discontinuity count", discontinuity_count_s, 7, failure);
+    -- F3, F6 gaps, F9, F10, F14 short, open record restart, record
+    -- sequence mismatch, talker restart
+    assert_equal("W" & integer'image(w_c) & " discontinuity count", discontinuity_count_s, 8, failure);
 
     report "W" & integer'image(w_c) & " loss: " & integer'image(index) & " frames checked";
     done_o <= '1';

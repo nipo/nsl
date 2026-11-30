@@ -111,7 +111,9 @@ package ef_stream is
   -- * Drop count of a first fragment is the number of records lost
   --   since the last delivered record, from record sequences, aborted
   --   records included.  It is 0 for the first record seen after
-  --   reset.
+  --   reset.  A record sequence behind the expected one, by up to
+  --   2^31, is a restart of the talker: the record starts a new
+  --   stream, with a drop count of 0, as after reset.
   --
   -- discontinuity_o pulses for one cycle on every frame sequence gap,
   -- record sequence mismatch, first fragment while a record is open,
