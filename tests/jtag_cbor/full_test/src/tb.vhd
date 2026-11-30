@@ -35,11 +35,30 @@ architecture arch of tb is
   constant tick_ms_divisor : unsigned := nsl_math.arith.to_unsigned_auto(10e7/1000);
 
 
+  -- Extra TAP -> ATE TDO latency, in clock cycles, to emulate a slow
+  -- return path (cable, level shifters, ...). 0 means no latency.
+  constant tdo_latency_max_c : natural := 511;
+  signal s_tdo_latency : natural range 0 to tdo_latency_max_c := 0;
+  signal s_tdo_history : std_ulogic_vector(0 to tdo_latency_max_c - 1) := (others => '0');
+
   shared variable cmd_q, rsp_q : nsl_amba.axi4_stream.frame_queue_root_t;
 
 begin
 
-  ate_i <= nsl_jtag.jtag.to_ate(tap_o);
+  tdo_history: process(s_clk)
+  begin
+    if rising_edge(s_clk) then
+      s_tdo_history <= tap_o.tdo.v & s_tdo_history(0 to s_tdo_history'right - 1);
+    end if;
+  end process;
+
+  tdo_latency: process(tap_o, s_tdo_latency, s_tdo_history)
+  begin
+    ate_i <= nsl_jtag.jtag.to_ate(tap_o);
+    if s_tdo_latency /= 0 then
+      ate_i.tdo <= s_tdo_history(s_tdo_latency - 1);
+    end if;
+  end process;
   tap_i <= nsl_jtag.jtag.to_tap(ate_o);
 
   tap : nsl_jtag.tap.tap_port
@@ -438,6 +457,91 @@ begin
                                               timeout => clock_period*2000000,
                                               sev     => warning);
     nsl_simulation.logging.log_test_result("Back-to-back DR shifts", check_status, pass_count, fail_count);
+
+    -- Test 19: TDO delay (#6.12) on a zero-latency TAP
+    -- TCK half period is 256 clocks, a 15-clock sampling delay stays within
+    -- the TCK high phase, IDCODE must read unchanged.
+    -- 88 = array(8), cc0f = tdo-delay(15), then IDCODE read as in test 6
+    nsl_amba.axi4_stream.frame_queue_check_io(root_master => cmd_q,
+                                              root_slave  => rsp_q,
+                                              data1 => nsl_data.bytestream.from_suv(x"88cc0fca0602e2c9411103e1c81820"),
+                                              data2 => nsl_data.bytestream.from_suv(x"9f59000421436587ff"),
+                                              check_status => check_status,
+                                              dt      => clock_period,
+                                              timeout => clock_period*2000000,
+                                              sev     => warning);
+    nsl_simulation.logging.log_test_result("TDO delay 15, zero-latency TAP", check_status, pass_count, fail_count);
+
+    -- Following tests add 264 clocks of TDO latency: TDO changes 8 clocks
+    -- after the next TCK rising edge, i.e. after the undelayed sampling point.
+    s_tdo_latency <= 264;
+
+    -- Test 20: No TDO delay on a late TAP, every bit is sampled one TCK
+    -- cycle late: IDCODE << 1 = 0x0eca8642 (bit 0 is whatever TDO was before).
+    -- 88 = array(8), cc00 = tdo-delay(0)
+    nsl_amba.axi4_stream.frame_queue_check_io(root_master => cmd_q,
+                                              root_slave  => rsp_q,
+                                              data1 => nsl_data.bytestream.from_suv(x"88cc00ca0602e2c9411103e1c81820"),
+                                              data2 => nsl_data.bytestream.from_suv(x"9f590004" & "0100001-" & x"86ca0eff"),
+                                              check_status => check_status,
+                                              dt      => clock_period,
+                                              timeout => clock_period*2000000,
+                                              sev     => warning);
+    nsl_simulation.logging.log_test_result("Late TDO without delay reads one bit late", check_status, pass_count, fail_count);
+
+    -- Test 21: TDO delay 15 compensates the late TAP
+    nsl_amba.axi4_stream.frame_queue_check_io(root_master => cmd_q,
+                                              root_slave  => rsp_q,
+                                              data1 => nsl_data.bytestream.from_suv(x"88cc0fca0602e2c9411103e1c81820"),
+                                              data2 => nsl_data.bytestream.from_suv(x"9f59000421436587ff"),
+                                              check_status => check_status,
+                                              dt      => clock_period,
+                                              timeout => clock_period*2000000,
+                                              sev     => warning);
+    nsl_simulation.logging.log_test_result("Late TDO compensated by delay 15", check_status, pass_count, fail_count);
+
+    -- 400 clocks of TDO latency: TDO changes 144 clocks after the next TCK
+    -- rising edge, more than a 4-bit delay could compensate.
+    s_tdo_latency <= 400;
+
+    -- Test 22: Large TDO delay (200 clocks) compensates the late TAP
+    -- 88 = array(8), cc18c8 = tdo-delay(200)
+    nsl_amba.axi4_stream.frame_queue_check_io(root_master => cmd_q,
+                                              root_slave  => rsp_q,
+                                              data1 => nsl_data.bytestream.from_suv(x"88cc18c8ca0602e2c9411103e1c81820"),
+                                              data2 => nsl_data.bytestream.from_suv(x"9f59000421436587ff"),
+                                              check_status => check_status,
+                                              dt      => clock_period,
+                                              timeout => clock_period*2000000,
+                                              sev     => warning);
+    nsl_simulation.logging.log_test_result("Late TDO compensated by delay 200", check_status, pass_count, fail_count);
+
+    -- Test 23: Out of range TDO delay (256) is rejected, frame is drained
+    -- 82 = array(2), cc190100 = tdo-delay(256), 00 = run(0) (drained)
+    -- Response: indefinite array closed by break
+    nsl_amba.axi4_stream.frame_queue_check_io(root_master => cmd_q,
+                                              root_slave  => rsp_q,
+                                              data1 => nsl_data.bytestream.from_suv(x"82cc19010000"),
+                                              data2 => nsl_data.bytestream.from_suv(x"9fff"),
+                                              check_status => check_status,
+                                              dt      => clock_period,
+                                              timeout => clock_period*2000000,
+                                              sev     => warning);
+    nsl_simulation.logging.log_test_result("Out of range TDO delay rejected", check_status, pass_count, fail_count);
+
+    -- Test 24: TDO delay persists across frames and survives the rejected
+    -- command: IDCODE read on the late TAP without a #6.12 command
+    nsl_amba.axi4_stream.frame_queue_check_io(root_master => cmd_q,
+                                              root_slave  => rsp_q,
+                                              data1 => nsl_data.bytestream.from_suv(x"87ca0602e2c9411103e1c81820"),
+                                              data2 => nsl_data.bytestream.from_suv(x"9f59000421436587ff"),
+                                              check_status => check_status,
+                                              dt      => clock_period,
+                                              timeout => clock_period*2000000,
+                                              sev     => warning);
+    nsl_simulation.logging.log_test_result("TDO delay persists across frames", check_status, pass_count, fail_count);
+
+    s_tdo_latency <= 0;
 
     wait for 100 us;
 

@@ -23,6 +23,7 @@ package cbor_transactor is
     --     / jtag-reset
     --     / jtag-run
     --     / jtag-run-time
+    --     / jtag-tdo-delay
 
     -- jtag-shift        = jtag-shift-bytes / jtag-shift-short / jtag-shift-cycles
     -- jtag-shift-bytes  = bstr .size (1..4095)
@@ -47,6 +48,11 @@ package cbor_transactor is
     -- jtag-reset        = #6.10(uint)   ; min number of cycles in RTI
     -- jtag-run          = uint          ; min number of run cycles (can be 0, implies update if shifting)
     -- jtag-run-time     = #6.11(uint)   ; min number of ms to run for
+    -- jtag-tdo-delay    = #6.12(0..255) ; TDO sampling delay, in clock_i cycles,
+    --                                   ; applies to subsequent shifts, persists
+    --                                   ; across frames, cleared on reset.
+    --                                   ; Host converts from its tick period
+    --                                   ; (in clock_i cycles) to this value.
 
     -- Possible responses
     -- responses = [* response]

@@ -29,6 +29,7 @@ end entity;
 architecture rtl of axi4stream_cbor_ate is
 
   constant data_max_size_c    : natural := 8;
+  constant tdo_delay_max_l2_c : natural := 8;
   constant cbr_hdr_max_size_c : natural := 3;
   constant buffer_cfg_c       : nsl_amba.axi4_stream.buffer_config_t := nsl_amba.axi4_stream.buffer_config(stream_config_c, cbr_hdr_max_size_c);
 
@@ -43,6 +44,7 @@ architecture rtl of axi4stream_cbor_ate is
   constant TAG_SHIFT_NO_TDO   : natural := 9;
   constant TAG_RESET          : natural := 10;
   constant TAG_RUN_MS         : natural := 11;
+  constant TAG_TDO_DELAY      : natural := 12;
 
 
   type state_t is (
@@ -90,12 +92,14 @@ architecture rtl of axi4stream_cbor_ate is
     
     parser        : nsl_data.cbor.parser_t;
     indefinite    : boolean;
-    tag           : natural range 0 to 11;
+    tag           : natural range 0 to 12;
     command_count : natural range 0 to 1023;
     inside_cmd    : boolean;
     
     encoded       : nsl_amba.axi4_stream.buffer_t;
     last          : boolean;
+
+    tdo_delay     : unsigned(tdo_delay_max_l2_c-1 downto 0);
   end record;
 
   signal r, rin: regs_t;
@@ -176,6 +180,7 @@ begin
         rin.last          <= false;
         rin.inside_cmd    <= false;
         rin.tag           <= 0;
+        rin.tdo_delay     <= (others => '0');
 
         rin.state         <= ST_ARRAY_GET;
 
@@ -240,6 +245,9 @@ begin
           elsif nsl_data.cbor.arg_int(r.parser) = TAG_RUN_MS then
             rin.inside_cmd <= true;
             rin.state      <= ST_CMD_GET; -- going to get the number of ms
+          elsif nsl_data.cbor.arg_int(r.parser) = TAG_TDO_DELAY then
+            rin.inside_cmd <= true;
+            rin.state      <= ST_CMD_GET; -- going to get the delay value
           else
             nsl_simulation.logging.log_warning("Unhandled CBOR tag, draining frame");
             rin.last  <= false;
@@ -272,6 +280,15 @@ begin
             rin.cmd_bit_count <= 0;
             rin.cmd_pending   <= nsl_jtag.ate.ATE_OP_RTI;
             rin.state         <= ST_ATE_RUN_MS;
+          elsif r.tag = TAG_TDO_DELAY then
+            if nsl_data.cbor.arg_int(r.parser) < 2 ** tdo_delay_max_l2_c then
+              rin.tdo_delay <= to_unsigned(nsl_data.cbor.arg_int(r.parser), tdo_delay_max_l2_c);
+              rin.state     <= ST_CMD_END;
+            else
+              nsl_simulation.logging.log_warning("TDO delay out of range, draining frame");
+              rin.last  <= false;
+              rin.state <= ST_ERROR_DRAIN;
+            end if;
           else
             nsl_simulation.logging.log_warning("Unhandled tag context for positive value, draining frame");
             rin.last  <= false;
@@ -506,8 +523,9 @@ begin
 
   ate: nsl_jtag.ate.jtag_ate
     generic map(
-      data_max_size    => data_max_size_c,
-      allow_pipelining => false
+      data_max_size      => data_max_size_c,
+      tdo_delay_max_l2_c => tdo_delay_max_l2_c,
+      allow_pipelining   => false
       )
     port map(
       reset_n_i     => reset_n_i,
@@ -524,6 +542,8 @@ begin
       rsp_ready_i   => s_rsp_ready,
       rsp_valid_o   => s_rsp_valid,
       rsp_data_o    => s_rsp_data,
+
+      tdo_delay_i   => r.tdo_delay,
 
       jtag_o        => jtag_o,
       jtag_i        => jtag_i
