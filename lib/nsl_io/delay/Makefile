@@ -32,6 +32,13 @@ vhdl-sources += delay_reference_xc7.vhd
 vhdl-sources += output_delay_variable_xc7.vhd
 endif
 endif
+# UltraScale / UltraScale+ (one pattern per filter, see nsl_io/pad).
+# COUNT mode variable input delay only, which needs no IDELAYCTRL.
+ifneq ($(filter xcku%,$(target_part))$(filter xcvu%,$(target_part))$(filter xczu%,$(target_part))$(filter xcau%,$(target_part))$(filter xck2%,$(target_part)),)
+vhdl-sources += input_delay_variable_xcu.vhd
+deps += nsl_clocking.async
+deps += nsl_clocking.interdomain
+endif
 deps += nsl_data.text
 endif
 
