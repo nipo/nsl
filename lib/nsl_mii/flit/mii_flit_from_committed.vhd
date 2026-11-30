@@ -80,11 +80,22 @@ begin
 
   transition: process(r, committed_i, ready_i)
     variable fifo_push, fifo_pop: boolean;
+    variable commit, cancel: boolean;
   begin
     rin <= r;
 
     fifo_pop := false;
     fifo_push := false;
+
+    -- Frame end, including the status beat taken in this cycle, so
+    -- that the gap starts right after the last data byte.
+    commit := r.in_state = IN_COMMIT;
+    cancel := r.in_state = IN_CANCEL;
+    if r.in_state = IN_DATA and r.fifo_fillness < fifo_depth_c
+      and committed_i.valid = '1' and committed_i.last = '1' then
+      commit := committed_i.data(0) = '1' and not r.fifo_underrun;
+      cancel := not commit;
+    end if;
 
     case r.in_state is
       when IN_RESET =>
@@ -128,10 +139,15 @@ begin
         -- The gap is counted in transmitted byte times, so it must
         -- advance at the flit consumption rate, not the core clock.
         if ready_i = '1' then
-          if r.out_counter = 0 then
-            rin.out_state <= OUT_IDLE;
-          else
+          if r.out_counter /= 0 then
             rin.out_counter <= r.out_counter - 1;
+          elsif r.fifo_fillness > 0 then
+            -- Back to back: no idle flit between the gap and the next
+            -- preamble, or a sender at line rate would be outpaced.
+            rin.out_state <= OUT_PRE;
+            rin.out_counter <= pre_count_c - 1;
+          else
+            rin.out_state <= OUT_IDLE;
           end if;
         end if;
 
@@ -162,9 +178,9 @@ begin
         
         if (r.fifo_fillness = 1 and ready_i = '1')
           or r.fifo_fillness = 0 then
-          if r.in_state = IN_CANCEL then
+          if cancel then
             rin.out_state <= OUT_ERROR;
-          elsif r.in_state = IN_COMMIT then
+          elsif commit then
             rin.out_state <= OUT_IPG;
             rin.out_counter <= ipg_c / 8 - 1;
           end if;
