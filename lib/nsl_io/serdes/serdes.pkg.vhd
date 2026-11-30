@@ -8,6 +8,14 @@ package serdes is
 
   -- Outputs 10 bit vector to a single pin using bit_clock_i as serdes DDR clock.
   -- word_clock_i must be 5x slower than bit_clock_i.
+  --
+  -- gearbox_clock_i is only used by families whose serializer cannot
+  -- take 10 bits at once (UltraScale / UltraScale+: 8 bits at most).
+  -- There, it must be 4x slower than bit_clock_i, and come from the
+  -- same MMCM/PLL as bit_clock_i and word_clock_i through global
+  -- buffers. Words then go through a small clock-crossing buffer:
+  -- latency is a few word clock cycles longer than on other families.
+  -- Other families ignore it.
   component serdes_ddr10_output is
     generic(
       -- Whether to send parallel_i from left of vector to right.
@@ -16,6 +24,7 @@ package serdes is
     port(
       bit_clock_i : in std_ulogic;
       word_clock_i : in std_ulogic;
+      gearbox_clock_i : in std_ulogic := '0';
       reset_n_i : in std_ulogic;
       -- A descending vector may be bound here, it will be used left to right
       -- or right to left depending on generic.
@@ -27,6 +36,10 @@ package serdes is
   -- Inputs 10 bit vector to a single pin using bit_clock_i as serdes
   -- DDR clock.  word_clock_i must be 5x slower than bit_clock_i.
   -- Bit slip and delay control are external.
+  --
+  -- gearbox_clock_i is as for serdes_ddr10_output. On UltraScale /
+  -- UltraScale+, a delay line feeding serial_i must be clocked from
+  -- it as well (see nsl_io.delay.input_delay_variable line_clock_i).
   component serdes_ddr10_input is
     generic(
       left_to_right_c : boolean := false
@@ -34,6 +47,7 @@ package serdes is
     port(
       bit_clock_i : in std_ulogic;
       word_clock_i : in std_ulogic;
+      gearbox_clock_i : in std_ulogic := '0';
       reset_n_i : in std_ulogic;
 
       serial_i : in std_ulogic;

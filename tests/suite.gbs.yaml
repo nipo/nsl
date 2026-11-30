@@ -717,6 +717,9 @@ projects:
   - name: serdes_output
     path: serdes/output
     tags: [ghdl, yavs, simulation]
+  - name: serdes_ddr10_ultrascale
+    path: serdes/ddr10_ultrascale
+    tags: [ghdl, simulation]
   - name: spi_committed_sink
     path: spi/committed_sink
     tags: [ghdl, yavs, simulation]

@@ -1,0 +1,29 @@
+name: serdes_ddr10_ultrascale
+
+root:
+  name: top
+  deps:
+    - nsl_logic.gearbox
+    - nsl_memory.fifo
+    - nsl_clocking.async
+    - nsl_simulation.control
+  sources:
+    - file_type: vhdl
+      files:
+        - src/models.vhd
+        # The UltraScale wrappers are only part of nsl_io.serdes on
+        # UltraScale targets; the bench analyses them itself.
+        - ../../../lib/nsl_io/serdes/serdes_ddr10_output_ultrascale.vhd
+        - ../../../lib/nsl_io/serdes/serdes_ddr10_input_ultrascale.vhd
+        - src/tb.vhd
+
+output:
+  - name: simulation
+    topcell: tb
+    filter_vars:
+      hwdep: simulation
+    simulation:
+      success_regex: "Terminating with error level: 0"
+    outputs:
+      - type: simulation-log
+        path: simulation.log
