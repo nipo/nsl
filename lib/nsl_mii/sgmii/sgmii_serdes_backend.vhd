@@ -14,6 +14,7 @@ entity sgmii_serdes_backend is
     reset_n_i : in std_ulogic;
     clock125_i : in std_ulogic;
     clock625_i : in std_ulogic;
+    clock156_i : in std_ulogic := '0';
 
     sgmii_i : in  sgmii_m2p_t;
     sgmii_o : out sgmii_p2m_t;
@@ -63,7 +64,8 @@ begin  -- architecture beh
   aligner : nsl_io.delay.input_delay_aligner
     generic map(
       stabilization_delay_c => 8,
-      stabilization_cycle_c => 8
+      stabilization_cycle_c => 8,
+      delay_tap_count_max_c => 512
       )
     port map(
       clock_i => clock125_i,
@@ -82,6 +84,7 @@ begin  -- architecture beh
   delayer : nsl_io.delay.input_delay_variable
     port map(
       clock_i => clock125_i,
+      line_clock_i => clock156_i,
       reset_n_i => reset_n_i,
       mark_o => s_delay_mark,
       shift_i => s_delay_shift,
@@ -95,6 +98,7 @@ begin  -- architecture beh
     port map (
       bit_clock_i => clock625_i,
       word_clock_i => clock125_i,
+      gearbox_clock_i => clock156_i,
       reset_n_i => reset_n_i,
       serial_i => s_delayed_data,
       parallel_o => s_ser2dec_code,
@@ -131,6 +135,7 @@ begin  -- architecture beh
     port map (
       bit_clock_i => clock625_i,
       word_clock_i => clock125_i,
+      gearbox_clock_i => clock156_i,
       reset_n_i => reset_n_i,
       parallel_i => s_enc2ser_code,
       serial_o => s_data_m2p_se
