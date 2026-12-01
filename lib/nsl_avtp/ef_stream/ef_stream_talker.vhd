@@ -54,8 +54,8 @@ architecture beh of ef_stream_talker is
   constant data_cfg_c : config_t := config(w_c, keep => w_c > 1, last => true);
 
   -- Descriptor: length (2), flags (1), seconds (4), nanoseconds (4),
-  -- records dropped before the record, on its first fragment (2).
-  constant desc_length_c : natural := 13;
+  -- records dropped before the record, on its first fragment (4).
+  constant desc_length_c : natural := 15;
   constant desc_cfg_c : config_t := config(desc_length_c, last => false);
 
   type desc_t is
@@ -64,7 +64,7 @@ architecture beh of ef_stream_talker is
     first: boolean;
     last: boolean;
     timestamp: timestamp_t;
-    drops: unsigned(15 downto 0);
+    drops: unsigned(31 downto 0);
   end record;
 
   function desc_pack(d: desc_t) return byte_string
@@ -76,7 +76,7 @@ architecture beh of ef_stream_talker is
     ret(2)(1) := to_logic(d.last);
     ret(3 to 6) := to_be(d.timestamp.second);
     ret(7 to 10) := to_be(resize(d.timestamp.nanosecond, 32));
-    ret(11 to 12) := to_be(d.drops);
+    ret(11 to 14) := to_be(d.drops);
     return ret;
   end function;
 
@@ -91,7 +91,7 @@ architecture beh of ef_stream_talker is
     ret.timestamp.abs_change := '0';
     ret.timestamp.second := from_be(xb(3 to 6));
     ret.timestamp.nanosecond := resize(from_be(xb(7 to 10)), 30);
-    ret.drops := from_be(xb(11 to 12));
+    ret.drops := from_be(xb(11 to 14));
     return ret;
   end function;
 
@@ -141,8 +141,8 @@ architecture beh of ef_stream_talker is
     frag_len: unsigned(15 downto 0);
     -- Records dropped upstream since the last record start, and before
     -- the record being cut.
-    drops: unsigned(15 downto 0);
-    record_drops: unsigned(15 downto 0);
+    drops: unsigned(31 downto 0);
+    record_drops: unsigned(31 downto 0);
   end record;
 
   type emit_state_t is (

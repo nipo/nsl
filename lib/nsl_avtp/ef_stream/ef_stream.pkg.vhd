@@ -50,8 +50,8 @@ package ef_stream is
   -- drop_i tells a record was dropped upstream: every cycle it is set
   -- advances the record sequence by one, between the records whose
   -- first beat was accepted before and the next one, so that a
-  -- listener counts the drops.  Up to 65535 drops between two records
-  -- are accounted for, more are lost.
+  -- listener counts the drops.  Up to 2**32-1 drops between two
+  -- records are accounted for, more are lost.
   --
   -- The talker stores at most one fragment of payload (a FIFO of
   -- max_payload_c / W + 2 beats): an AVTPDU header is emitted once its
