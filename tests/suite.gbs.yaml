@@ -787,6 +787,9 @@ projects:
   - name: precise_clock_phc
     path: precise_clock/phc
     tags: [ghdl, yavs, simulation]
+  - name: ntdp_framer
+    path: ntdp/framer
+    tags: [ghdl, yavs, simulation, ntdp]
   - name: padded
     path: padded
     tags: [ghdl, yavs, simulation]

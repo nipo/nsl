@@ -12,3 +12,4 @@ NSL supports many wire protocols.
    nsl_coresight/index
    nsl_jtag/index
    nsl_uart/index
+   nsl_ntdp/index
