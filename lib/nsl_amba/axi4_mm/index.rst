@@ -19,6 +19,12 @@ follwing settings:
 :vhdl:func:`config <nsl_amba.axi4_mm.config>` function can generate such a
 configuration yet ensuring it makes sense.
 
+The configuration may also carry a default value for user fields, used
+for every beat built without an explicit user value. This lets a bus
+target that requires constant user sideband (like a firewall tag) get
+it from all masters building their beats with the functions of this
+package. When passed alone, the default value sets the user width.
+
 AXI4-MM Lite is the subset where data is either 32 or 64-bit, burst is
 unsupported and id cache, region, lock and size signals are excluded.
 :vhdl:func:`is_lite <nsl_amba.axi4_mm.is_lite>` can tell whether the

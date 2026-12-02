@@ -547,5 +547,30 @@ begin
 
     wait;
   end process;
+
+  user_default: process
+    use nsl_amba.axi4_mm.all;
+    constant ctxt: log_context := "AXI4 MM user default";
+
+    constant none_c: config_t := config(32, 32, user_width => 4);
+    constant both_c: config_t := config(32, 32, user_width => 8, user_default => x"e0");
+    constant implied_c: config_t := config(32, 32, user_default => "101");
+  begin
+    assert_equal(ctxt, "none width", none_c.user_width, 4, FAILURE);
+    assert_equal(ctxt, "both width", both_c.user_width, 8, FAILURE);
+    assert_equal(ctxt, "implied width", implied_c.user_width, 3, FAILURE);
+
+    assert_equal(ctxt, "none aw", user(none_c, address_defaults(none_c)), "----", FAILURE);
+    assert_equal(ctxt, "both aw", user(both_c, address_defaults(both_c)), x"e0", FAILURE);
+    assert_equal(ctxt, "both ar", user(both_c, address(both_c, addr => x"00001000")), x"e0", FAILURE);
+    assert_equal(ctxt, "both override", user(both_c, address(both_c, user => x"12")), x"12", FAILURE);
+    assert_equal(ctxt, "both w", user(both_c, write_data_defaults(both_c)), x"e0", FAILURE);
+    assert_equal(ctxt, "both b", user(both_c, write_response_defaults(both_c)), x"e0", FAILURE);
+    assert_equal(ctxt, "both r", user(both_c, read_data_defaults(both_c)), x"e0", FAILURE);
+    assert_equal(ctxt, "implied aw", user(implied_c, address_defaults(implied_c)), "101", FAILURE);
+
+    log_info(ctxt, "OK");
+    wait;
+  end process;
   
 end;

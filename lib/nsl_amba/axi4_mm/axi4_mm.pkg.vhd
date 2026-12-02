@@ -73,6 +73,8 @@ package axi4_mm is
     -- 0 to 7 maps to 1 to 128 bytes wide
     data_bus_width_l2: natural range 0 to 2**max_data_bus_width_l2_l2_c-1;
     user_width: natural range 0 to max_user_width_c;
+    -- Value of user fields where the caller does not pass any
+    user_default: user_t;
     id_width: natural range 0 to max_id_width_c;
     len_width: natural range 0 to max_len_width_c;
     has_size: boolean;
@@ -89,6 +91,12 @@ package axi4_mm is
   -- of 8, matching a power-of-two number of bytes.  Bus will be
   -- AXI4-Lite if no burst is possible (max_length = 1), and id,
   -- region, burst, cache and lock are disabled.
+  --
+  -- user_default is the value of user fields of every channel when
+  -- the beat is built without an explicit user value.  Without it,
+  -- user fields default to don't care.  When user_width is 0, the
+  -- user width is the length of user_default.  When both are given,
+  -- they must match.
   function config(address_width: natural;
                   data_bus_width: natural; -- bits
                   user_width: natural := 0;
@@ -99,7 +107,8 @@ package axi4_mm is
                   qos: boolean := false;
                   cache: boolean := false;
                   burst: boolean := false;
-                  lock: boolean := false) return config_t;
+                  lock: boolean := false;
+                  user_default: std_ulogic_vector := na_suv) return config_t;
 
   function is_lite(cfg: config_t) return boolean;
 
@@ -1170,7 +1179,7 @@ package body axi4_mm is
     ret.prot := (others => '0');
     ret.qos := (others => '0');
     ret.region := (others => '0');
-    ret.user := (others => '-');
+    ret.user := cfg.user_default;
     ret.valid := '0';
 
     return ret;
@@ -1187,7 +1196,7 @@ package body axi4_mm is
     else
       ret.last := '0';
     end if;
-    ret.user := (others => '-');
+    ret.user := cfg.user_default;
     ret.valid := '0';
 
     return ret;
@@ -1199,7 +1208,7 @@ package body axi4_mm is
   begin
     ret.id := (others => '0');
     ret.resp := "00";
-    ret.user := (others => '-');
+    ret.user := cfg.user_default;
     ret.valid := '0';
 
     return ret;
@@ -1217,7 +1226,7 @@ package body axi4_mm is
     else
       ret.last := '0';
     end if;
-    ret.user := (others => '-');
+    ret.user := cfg.user_default;
     ret.valid := '0';
 
     return ret;
@@ -1689,13 +1698,24 @@ package body axi4_mm is
                   qos: boolean := false;
                   cache: boolean := false;
                   burst: boolean := false;
-                  lock: boolean := false) return config_t
+                  lock: boolean := false;
+                  user_default: std_ulogic_vector := na_suv) return config_t
   is
+    alias ud: std_ulogic_vector(user_default'length-1 downto 0) is user_default;
     variable ret: config_t;
   begin
     ret.address_width := address_width;
     ret.data_bus_width_l2 := log2(data_bus_width / 8);
-    ret.user_width := user_width;
+    ret.user_default := (others => '-');
+    if ud'length = 0 then
+      ret.user_width := user_width;
+    else
+      assert user_width = 0 or user_width = ud'length
+        report "user_width does not match user_default length"
+        severity failure;
+      ret.user_width := ud'length;
+      ret.user_default(ud'range) := ud;
+    end if;
     ret.len_width := log2(max_length);
     ret.id_width := id_width;
     ret.has_size := size;
