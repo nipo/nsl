@@ -130,9 +130,7 @@ architecture series7_serdes of transceiver_cluster_bulkio is
   signal s_serial_clock          : std_ulogic;
   signal s_serial_clock_buff     : std_ulogic;
   signal s_parallel_clock_buff   : std_ulogic;
-  signal s_domain_a_pll_reset    : std_ulogic;
   signal s_domain_a_pll_locked   : std_ulogic;
-  signal s_domain_a_pll_feedback : std_ulogic;
   signal s_delay_rdy             : std_ulogic;
   signal s_bufr_rst              : std_ulogic;
   signal s_everything_ready      : std_ulogic;
