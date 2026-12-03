@@ -93,4 +93,14 @@ deps += nsl_io.delay
 deps += nsl_line_coding.ibm_8b10b
 endif
 
+# Ultrscale+ bulkIO option
+ifneq ($(filter zynqusp% kintexusp% virtexusp% artixusp%,$(family)),)
+vhdl-sources += transceiver_cluster_usp_bulkio.vhd
+deps += nsl_clocking.pll
+deps += nsl_io.pad
+deps += nsl_io.serdes
+deps += nsl_io.delay
+deps += nsl_line_coding.ibm_8b10b
+endif
+
 endif
