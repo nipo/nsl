@@ -432,6 +432,7 @@ begin
       end loop;
       r.drp_state <= DRP_IDLE;
       r.drp_en <= '0';
+      r.drp_we <= '0';
     end if;
   end process;
 
@@ -443,7 +444,11 @@ begin
     variable do_v : drp_data_t;
   begin
     rin <= r;
+    -- DRPEN and DRPWE are single-cycle strobes (UG476). A DRPWE left
+    -- high after a write lets the channel take the next change of
+    -- DRPADDR and DRPDI as another write.
     rin.drp_en <= '0';
+    rin.drp_we <= '0';
 
     target_v := (s_reg_no mod drp_window_c) / drp_target_size_c;
     -- Only meaningful for register numbers in their own window.
