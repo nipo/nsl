@@ -170,7 +170,7 @@ architecture gtxe2 of transceiver_cluster is
 
   -- Configuration bus.
   constant reg_count_l2_c : natural := 22;
-  constant drp_window_c : natural := 2**11;
+  constant drp_window_c : natural := 2**12;
   constant drp_target_size_c : natural := 2**9;
   constant common_target_c : natural := 4;
   constant ports_base_c : natural := 16#2000#;
