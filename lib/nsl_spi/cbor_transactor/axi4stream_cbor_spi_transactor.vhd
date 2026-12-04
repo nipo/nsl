@@ -47,6 +47,7 @@ architecture rtl of axi4stream_cbor_spi_transactor is
 
     ST_CMD_GET_CS,
     ST_CMD_GET_MODE,
+    ST_SELECT_SETUP,
     
     ST_DATA_GET,
     ST_SELECTED_PRE,
@@ -72,6 +73,8 @@ architecture rtl of axi4stream_cbor_spi_transactor is
     shreg               : std_ulogic_vector(7 downto 0);
     word_count          : natural range 0 to 4095;
     selected            : natural range 0 to 7;
+    -- Chip select of a selection, asserted once its mode applies.
+    cs                  : natural range 0 to 7;
     bit_count           : natural range 0 to 7;
     
     mosi                : std_ulogic;
@@ -107,6 +110,7 @@ architecture rtl of axi4stream_cbor_spi_transactor is
         when ST_CMD_END            => return "ST_CMD_END";
         when ST_CMD_GET_CS         => return "ST_CMD_GET_CS";
         when ST_CMD_GET_MODE       => return "ST_CMD_GET_MODE";
+        when ST_SELECT_SETUP       => return "ST_SELECT_SETUP";
         when ST_DATA_GET           => return "ST_DATA_GET";
         when ST_SELECTED_PRE       => return "ST_SELECTED_PRE";
         when ST_SELECTED_POST      => return "ST_SELECTED_POST";
@@ -338,7 +342,7 @@ begin
             rin.parser <= nsl_data.cbor.feed(r.parser, cmd_i.data(0));
           end if;
         else
-          rin.selected <= nsl_data.cbor.arg_int(r.parser);
+          rin.cs       <= nsl_data.cbor.arg_int(r.parser);
           rin.parser   <= nsl_data.cbor.reset;
           rin.state    <= ST_CMD_GET_MODE;
         end if;
@@ -354,8 +358,22 @@ begin
           rin.cpha     <= mode(0);
           rin.cpol     <= mode(1);
           rin.parser   <= nsl_data.cbor.reset;
-          rin.state    <= ST_SELECTED_PRE;
+          if r.cs = r.selected then
+            -- Mode change of the selected device, kept selected.
+            rin.state    <= ST_SELECTED_PRE;
+          else
+            -- SCK settles to the idle level of the mode before the chip
+            -- select is asserted.
+            rin.selected <= slave_count_c;
+            rin.state    <= ST_SELECT_SETUP;
+          end if;
         end if;   
+
+      when ST_SELECT_SETUP =>
+        if tick_i = '1' then
+          rin.selected <= r.cs;
+          rin.state    <= ST_SELECTED_PRE;
+        end if;
 
       when ST_DATA_GET =>
         if nsl_amba.axi4_stream.is_valid(stream_config_c, cmd_i) then
@@ -522,7 +540,7 @@ begin
     sck_o <= r.cpol;
 
     case r.state is
-      when ST_RESET | ST_SELECTED_PRE | ST_SELECTED_POST =>
+      when ST_RESET | ST_SELECT_SETUP | ST_SELECTED_PRE | ST_SELECTED_POST =>
         null;
 
       when ST_ARRAY_ENTER | ST_CMD_EXEC | ST_CMD_END =>

@@ -43,6 +43,11 @@ package cbor_transactor is
     -- mode              = 0..3
     -- spi-unselect      = null
 
+    -- A selection of another chip select first releases the current
+    -- one and sets SCK to the idle level of the mode for a bit time,
+    -- then asserts the chip select. A selection of the selected chip
+    -- select only changes the mode.
+
     -- The responses are encoded in an array:
     -- responses = [* response]
     -- response = spi-shift-bytes    ; response data stream, only for shifts not tagged with #6.9
