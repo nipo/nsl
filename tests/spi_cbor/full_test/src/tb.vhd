@@ -77,6 +77,21 @@ begin
                     (miso => spi_master_o_s.mosi.v) when cs_s_n(4).drain_n = '0' else --loopback
                     (miso => 'Z');
   
+  -- SCK must be at the idle level of the mode of a slave when its chip
+  -- select falls.
+  cs_sck_check: for i in 0 to 3 generate
+    constant cpol_c : std_ulogic_vector(0 to 3) := "0011";
+  begin
+    check: process(cs_s_n(i).drain_n)
+    begin
+      if falling_edge(cs_s_n(i).drain_n) then
+        assert spi_master_o_s.sck = cpol_c(i)
+          report "CS" & integer'image(i) & " asserted with SCK not at its idle level"
+          severity failure;
+      end if;
+    end process;
+  end generate;
+
   -- rsp_pacer : nsl_amba.stream_traffic.axi4_stream_pacer
   --   generic map(
   --     config_c => cfg_c,
