@@ -175,6 +175,26 @@ synchronized.
 
 ``user_clock_o`` are the clock manager user clocks.
 
+Bridge clocks must come from the fabric: the configuration clock, an
+IOPLL, a transceiver clock, but not ``user_clock_o``.  An ``f2h``
+bridge clocked by an HPS user clock works until the fabric is
+reconfigured while the HPS runs.  Then it returns error responses,
+later responses to transactions that were never issued, and finally
+stops answering, until the HPS is reset.  The same bridge clocked by
+the configuration clock survives any number of reconfigurations.  The
+vendor reference designs clock their bridges from the configuration
+clock.
+
+The configuration clock (``altera_s10_configuration_clock``) runs at
+250 MHz (200 MHz on the slowest speed grades).  With ``OSC_CLK_1`` as
+device initialization clock, it is locked to that reference: the
+fabric gets a clock as precise as the board oscillator.  Otherwise it
+derives from the internal oscillator of the device, whose frequency is
+not precise enough for baud rates, timestamps or rate measurements.
+The hard clock divider of a clock control block (``intelclkctrl``)
+brings it down to 125 MHz for logic that does not close timing at
+250 MHz.
+
 The warm reset handshake is acknowledged by the wrapper unless
 ``warm_reset_handshake_c`` is set, ``warm_reset_ack_i`` is then the
 acknowledge.
@@ -200,8 +220,10 @@ either direction.  Their reset must be asserted during fabric
 initialization (``ninit_done``) and while the HPS asserts
 ``h2f_reset``, which must also be the reset of the bridge interfaces
 in the system: the HPS master bridges do not operate properly from
-another one.  ``reset_n_o``, released synchronously to the bridge
-clock, is the reset of the logic behind the port.
+another one.  The clock of the bridge interfaces must come from the
+fabric, not from ``h2f_user0_clk`` or ``h2f_user1_clk`` (see `Clock
+domains and reset`_).  ``reset_n_o``, released synchronously to the
+bridge clock, is the reset of the logic behind the port.
 
 The Platform Designer component has its own ready latency adapters,
 the ports add no latency.

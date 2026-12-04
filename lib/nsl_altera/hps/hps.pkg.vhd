@@ -275,13 +275,20 @@ package hps is
   -- the core/periphery boundary, and through a skid buffer, as the
   -- vendor IP does.
   --
+  -- Bridge clocks must come from the fabric (configuration clock,
+  -- IOPLL), not from user_clock_o.  An f2h bridge clocked by an HPS
+  -- user clock breaks when the fabric is reconfigured while the HPS
+  -- runs: error responses, then responses to transactions never
+  -- issued, then a hang, until the HPS is reset.
+  --
   -- f2h_ace_c: ACE5-Lite domain and snoop of f2h transactions.
   --
   -- emif_*: link between the MPFE and a Quartus generated HPS EMIF
   -- (emif_io96b_hps).  The HPS only gets memory if emif_used_c.
   --
   -- reset_n_o: HPS reset to the fabric (h2f_reset, inverted), not
-  -- synchronized.  user_clock_o: HPS clock manager user clocks 0 and 1.
+  -- synchronized.  user_clock_o: HPS clock manager user clocks 0 and 1,
+  -- not suitable as bridge clocks (see *_clock_i).
   --
   -- warm_reset_request_o/warm_reset_ack_i: HPS warm reset handshake.
   -- The HPS requests and waits for the fabric to acknowledge.  Without
@@ -512,6 +519,10 @@ package hps is
   -- * while reset_n_o is asserted, no valid and no ready crosses the
   --   port, in either direction.
   --
+  -- The bridge interface clock in the system must come from the fabric,
+  -- not from an HPS user clock (h2f_user0_clk, h2f_user1_clk), see
+  -- hps_wrapper.
+  --
   -- The port adds no latency: the Platform Designer component already
   -- has its ready latency adapters.
   component hps_pd_master_port is
@@ -577,6 +588,10 @@ package hps is
   -- to clock_i, for the master logic.  While reset_n_o is asserted, no
   -- valid and no ready crosses the port, in either direction, whatever
   -- the master does.
+  --
+  -- The bridge interface clock in the system must come from the fabric,
+  -- not from an HPS user clock (h2f_user0_clk, h2f_user1_clk), see
+  -- hps_wrapper.
   component hps_pd_slave_port is
     generic(
       config_c : nsl_amba.axi4_mm.config_t
