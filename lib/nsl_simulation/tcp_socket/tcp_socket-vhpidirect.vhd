@@ -31,14 +31,15 @@ package body tcp_socket is
 
   attribute foreign of tcp_socket_is_connected: procedure is "VHPIDIRECT tcp_socket-vhpidirect.so tcp_socket_is_connected";
 
-  procedure tcp_socket_send(socket: inout tcp_socket_t;
-                            data: string)
+  procedure tcp_socket_send_some(socket: inout tcp_socket_t;
+                                 data: string;
+                                 sent: out integer)
   is
   begin
     assert false report "Should not be called" severity failure;
   end procedure;
 
-  attribute foreign of tcp_socket_send: procedure is "VHPIDIRECT tcp_socket-vhpidirect.so tcp_socket_send";
+  attribute foreign of tcp_socket_send_some: procedure is "VHPIDIRECT tcp_socket-vhpidirect.so tcp_socket_send_some";
 
   procedure tcp_socket_recv_len(socket: inout tcp_socket_t; rlen: out integer)
   is
@@ -79,11 +80,35 @@ package body tcp_socket is
     tcp_socket_is_connected(socket, status);
   end procedure;
 
-  procedure send(socket: inout tcp_socket_t;
-                 data: byte_string)
+  procedure send_nonblock(socket: inout tcp_socket_t;
+                          data: byte_string;
+                          sent: out natural)
   is
+    variable n: integer;
   begin
-    tcp_socket_send(socket, to_character_string(data));
+    if data'length = 0 then
+      sent := 0;
+      return;
+    end if;
+    tcp_socket_send_some(socket, to_character_string(data), n);
+    sent := n;
+  end procedure;
+
+  procedure send(socket: inout tcp_socket_t;
+                 data: byte_string;
+                 dt: time := 10 ns)
+  is
+    alias d: byte_string(0 to data'length-1) is data;
+    variable done, n: natural := 0;
+  begin
+    while done < d'length
+    loop
+      send_nonblock(socket, d(done to d'right), n);
+      done := done + n;
+      if done < d'length then
+        wait for dt;
+      end if;
+    end loop;
   end procedure;
 
   procedure recv_nonblock(socket: inout tcp_socket_t;
@@ -109,7 +134,10 @@ package body tcp_socket is
     end if;
 
     ret := new byte_string(0 to len-1);
-    ret.all := to_byte_string(tmp.all(1 to len));
+    for i in ret'range
+    loop
+      ret(i) := to_byte(tmp(i + 1));
+    end loop;
     deallocate(tmp);
     data := ret;
   end procedure;

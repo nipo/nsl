@@ -25,10 +25,20 @@ package body tcp_socket is
     status := false;
   end procedure;
 
-  procedure send(socket: inout tcp_socket_t;
-                 data: byte_string)
+  procedure send_nonblock(socket: inout tcp_socket_t;
+                          data: byte_string;
+                          sent: out natural)
   is
   begin
+    sent := 0;
+  end procedure;
+
+  procedure send(socket: inout tcp_socket_t;
+                 data: byte_string;
+                 dt: time := 10 ns)
+  is
+  begin
+    report "TCP send unavailable" severity failure;
   end procedure;
 
   procedure recv_nonblock(socket: inout tcp_socket_t;

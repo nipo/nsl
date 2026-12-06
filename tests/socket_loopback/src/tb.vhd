@@ -1,3 +1,7 @@
+library ieee;
+use ieee.std_logic_1164.all;
+
+
 library nsl_data, nsl_simulation;
 use nsl_data.bytestream.all;
 use nsl_simulation.socket.all;
@@ -38,6 +42,8 @@ begin
     variable server, client: nsl_simulation.tcp_socket.tcp_socket_t;
     variable connected: boolean;
     variable d: byte_stream;
+    variable chunk: byte_stream := new byte_string(0 to 2047);
+    variable sent, offered, received: natural;
   begin
     nsl_simulation.tcp_socket.create_listener((localhost, 47102), server);
     assert server.listen_fd >= 0
@@ -67,6 +73,39 @@ begin
       report "TCP server to client payload mismatch"
       severity failure;
     deallocate(d);
+
+    -- A peer that does not read fills the connection: a send then takes
+    -- less than offered, and nothing is lost once the peer reads again.
+    for i in chunk'range
+    loop
+      chunk(i) := to_byte(i mod 251);
+    end loop;
+    offered := 0;
+    loop
+      nsl_simulation.tcp_socket.send_nonblock(client, chunk.all, sent);
+      offered := offered + sent;
+      exit when sent < chunk'length;
+    end loop;
+    assert offered < 64 * 2**20
+      report "TCP connection never filled"
+      severity failure;
+
+    received := 0;
+    while received < offered
+    loop
+      nsl_simulation.tcp_socket.recv(server, d);
+      for i in d'range
+      loop
+        assert d(i) = to_byte(((received + i - d'low) mod chunk'length) mod 251)
+          report "TCP payload corrupted under backpressure"
+          severity failure;
+      end loop;
+      received := received + d'length;
+      deallocate(d);
+    end loop;
+    assert received = offered
+      report "TCP payload length mismatch under backpressure"
+      severity failure;
 
     tcp_done <= true;
     wait;

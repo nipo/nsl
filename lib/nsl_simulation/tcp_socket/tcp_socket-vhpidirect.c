@@ -59,6 +59,23 @@ static void sockaddr_in_from_vhdl(
     dst->sin_family = AF_INET;
 }
 
+#ifdef MSG_NOSIGNAL
+#define SEND_FLAGS MSG_NOSIGNAL
+#else
+#define SEND_FLAGS 0
+#endif
+
+/* A peer closing its end must not kill the simulator with SIGPIPE. */
+static void no_sigpipe(int fd)
+{
+#ifdef SO_NOSIGPIPE
+    const int on = 1;
+    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof(on));
+#else
+    (void)fd;
+#endif
+}
+
 struct vhdl_tcp_socket_t
 {
     int listen_fd;
@@ -129,6 +146,7 @@ void tcp_socket_create_connect(
     }
 
     handle->sock_fd = fd;
+    no_sigpipe(fd);
 
     int on = 1;
     ioctl(handle->sock_fd, FIONBIO, &on);
@@ -158,6 +176,9 @@ static void maybe_accept(
         return;
     
     handle->sock_fd = accept(handle->listen_fd, (struct sockaddr *)&addr, &slen);
+    if (handle->sock_fd < 0)
+        return;
+    no_sigpipe(handle->sock_fd);
 
     int on = 1;
     ioctl(handle->sock_fd, FIONBIO, &on);
@@ -174,28 +195,32 @@ void tcp_socket_is_connected(
     *status = handle->sock_fd != -1;
 }
 
-void tcp_socket_send(
+void tcp_socket_send_some(
     struct vhdl_tcp_socket_t *handle,
-    const struct vhpidirect_array *data)
+    const struct vhpidirect_array *data,
+    int32_t *sent)
 {
     maybe_accept(handle);
 
-    size_t data_len = data->range->len;
-    const uint8_t *data_ptr = data->data;
+    *sent = 0;
 
-    if (handle->sock_fd == -1) {
-        dprintf("Trying to send to an unconnected socket\n");
+    if (handle->sock_fd == -1)
+        return;
+
+    ssize_t ret = send(handle->sock_fd, data->data, data->range->len,
+                       SEND_FLAGS);
+    if (ret >= 0) {
+        dprintf("Sent %zd of %d bytes\n", ret, (int)data->range->len);
+        *sent = ret;
         return;
     }
 
-    dprintf("Sending %zu bytes\n", data_len);
-    
-    int ret = send(handle->sock_fd, data_ptr, data_len, 0);
-    if (ret == 0) {
-        dprintf("Write returned 0, socket is closed\n");
-        close(handle->sock_fd);
-        handle->sock_fd = -1;
-    }
+    if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)
+        return;
+
+    dprintf("Send failed %d, socket is closed\n", errno);
+    close(handle->sock_fd);
+    handle->sock_fd = -1;
 }
 
 void tcp_socket_recv_len(

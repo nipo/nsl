@@ -19,8 +19,17 @@ package tcp_socket is
   procedure is_connected(socket: inout tcp_socket_t;
                          status: out boolean);
 
+  -- Sends as much of data as the connection takes now, none while no
+  -- peer is connected or when the peer's window is full.
+  procedure send_nonblock(socket: inout tcp_socket_t;
+                          data: byte_string;
+                          sent: out natural);
+
+  -- Sends all of data, waiting dt between attempts while the connection
+  -- takes no more.
   procedure send(socket: inout tcp_socket_t;
-                   data: byte_string);
+                 data: byte_string;
+                 dt: time := 10 ns);
 
   procedure recv_nonblock(socket: inout tcp_socket_t;
                           data: out byte_stream);
