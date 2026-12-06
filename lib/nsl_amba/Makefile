@@ -22,6 +22,7 @@ packages += mm_logger
 packages += stream_to_udp
 packages += stream_to_tcp
 packages += stream_meta
+packages += stream_mux
 packages += stream_sized
 packages += stream_processing
 packages += axi_m2m_dma
