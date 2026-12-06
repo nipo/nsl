@@ -255,8 +255,6 @@ registers) before or after it syncs.
 
 ## 6. Components
 
-Planned, none written yet:
-
 - `axi4_stream_mux_device`: the device end. One link pair on one
   side; on the other, a `master_vector`/`slave_vector` pair per
   direction, one entry per channel, channel 0 first. Byte AXI4-Stream
@@ -266,8 +264,13 @@ Planned, none written yet:
   channel counts per direction, `max-payload`, the receive buffer
   depth per channel. It answers identify and sync, chunks, arbitrates
   between channels, and runs the credit counters.
-- A self-checking testbench pairing it with a host model written in
-  VHDL, over a lossless link and over one dropping credit frames.
+- `axi4_stream_mux_framer` and `axi4_stream_mux_deframer`: chunk
+  framing alone (section 7), one channel stream on each side of a link
+  of its own.
+- Self-checking testbenches: the device against a host model written
+  in VHDL (`tests/amba/axi4_stream_mux`), the framer and deframer back
+  to back and the deframer against crafted frames
+  (`tests/amba/axi4_stream_mux_framer`).
 
 Arbitration between channels holding both data and credit is the
 sender's choice. The device entity serves channel 0 first and the
@@ -296,3 +299,6 @@ A stream that never sets `user` does not need that either: the link's
 own frames carry it directly, one link frame per channel frame. Which
 of the two a link uses is agreed out of band (in gatecap, the
 descriptor says it per lane).
+
+A receiver drops any other frame: data for another channel, credit,
+sync, identify, reserved headers, and a frame holding headers only.

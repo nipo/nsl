@@ -98,9 +98,50 @@ package stream_mux is
       );
   end component;
 
-  -- Internal to axi4_stream_mux_device: cuts one channel stream into
-  -- chunks of at most max_payload_c bytes, ending one at last, at
-  -- max_payload_c and before every byte with user set. Chunk bytes go
+  -- Chunk framing alone (stream_mux.md, section 7): one channel stream
+  -- on a link of its own. The framer cuts the channel into data frames
+  -- of channel 0, of at most max_payload_c bytes, prefixed with
+  -- user-on-first where their first byte has user set, staging chunks
+  -- in a buffer of depth_c bytes that must hold one. The deframer takes
+  -- them back, dropping any other frame.
+  component axi4_stream_mux_framer is
+    generic (
+      max_payload_c : integer range 1 to 4096 := 64;
+      depth_c : integer range 4 to 65536 := 128
+      );
+    port (
+      clock_i : in std_ulogic;
+      reset_n_i : in std_ulogic;
+
+      -- channel_config_c
+      in_i : in nsl_amba.axi4_stream.master_t;
+      in_o : out nsl_amba.axi4_stream.slave_t;
+
+      -- link_config_c
+      out_o : out nsl_amba.axi4_stream.master_t;
+      out_i : in nsl_amba.axi4_stream.slave_t
+      );
+  end component;
+
+  component axi4_stream_mux_deframer is
+    port (
+      clock_i : in std_ulogic;
+      reset_n_i : in std_ulogic;
+
+      -- link_config_c
+      in_i : in nsl_amba.axi4_stream.master_t;
+      in_o : out nsl_amba.axi4_stream.slave_t;
+
+      -- channel_config_c
+      out_o : out nsl_amba.axi4_stream.master_t;
+      out_i : in nsl_amba.axi4_stream.slave_t
+      );
+  end component;
+
+  -- Internal to axi4_stream_mux_device and axi4_stream_mux_framer:
+  -- cuts one channel stream into chunks of at most max_payload_c bytes,
+  -- ending one at last, at max_payload_c and before every byte with
+  -- user set. Chunk bytes go
   -- out on data (bytes only), and one descriptor per chunk on desc
   -- once the chunk is complete: two bytes of length minus one, little
   -- endian, user bit 0 for last, user bit 1 for user-on-first.
