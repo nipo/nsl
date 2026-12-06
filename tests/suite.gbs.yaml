@@ -143,6 +143,9 @@ projects:
   - name: amba_axi4_stream_mux
     path: amba/axi4_stream_mux
     tags: [ghdl, yavs, simulation]
+  - name: amba_axi4_stream_refresh
+    path: amba/axi4_stream_refresh
+    tags: [ghdl, yavs, simulation]
   - name: amba_axi4_stream_narrower
     path: amba/axi4_stream_narrower
     tags: [ghdl, yavs, simulation]
