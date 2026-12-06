@@ -143,6 +143,10 @@ projects:
   - name: amba_axi4_stream_mux
     path: amba/axi4_stream_mux
     tags: [ghdl, yavs, simulation]
+  - name: amba_axi4_stream_tcp_framed_gateway
+    path: amba/axi4_stream_tcp_framed_gateway
+    tags: [ghdl, yavs, simulation]
+    skip: true
   - name: amba_axi4_stream_refresh
     path: amba/axi4_stream_refresh
     tags: [ghdl, yavs, simulation]
