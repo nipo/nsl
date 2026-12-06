@@ -84,7 +84,9 @@ package descriptor is
     class : natural;
     subclass, protocol : natural := 0;
     str_index : natural := 0;
-    endpoint0, endpoint1, endpoint2, endpoint3, functional_desc : byte_string := null_byte_string)
+    endpoint0, endpoint1, endpoint2, endpoint3, functional_desc : byte_string := null_byte_string;
+    -- Further endpoint descriptors, concatenated, after endpoint0 to 3.
+    endpoints : byte_string := null_byte_string)
     return byte_string;
 
   function interface_association(
@@ -291,11 +293,19 @@ package body descriptor is
     class : natural;
     subclass, protocol : natural := 0;
     str_index : natural := 0;
-    endpoint0, endpoint1, endpoint2, endpoint3, functional_desc : byte_string := null_byte_string)
+    endpoint0, endpoint1, endpoint2, endpoint3, functional_desc : byte_string := null_byte_string;
+    endpoints : byte_string := null_byte_string)
     return byte_string
   is
+    alias more : byte_string(0 to endpoints'length - 1) is endpoints;
     variable endpoint_count : natural := 0;
+    variable offset : natural := 0;
   begin
+    while offset < more'length
+    loop
+      endpoint_count := endpoint_count + 1;
+      offset := offset + to_integer(unsigned(more(offset)));
+    end loop;
     if endpoint0'length /= 0 then
       endpoint_count := endpoint_count + 1;
     end if;
@@ -318,7 +328,8 @@ package body descriptor is
       & bv(subclass)
       & bv(protocol)
       & bv(str_index)
-      ) & functional_desc & endpoint0 & endpoint1 & endpoint2 & endpoint3;
+      ) & functional_desc & endpoint0 & endpoint1 & endpoint2 & endpoint3
+      & endpoints;
   end interface;
 
   function cdc_functional_header(
