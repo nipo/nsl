@@ -4,6 +4,7 @@ vhdl-sources += serial_port_dual.vhd
 vhdl-sources += vendor_bulk_pair.vhd
 vhdl-sources += vendor_framed_pair.vhd
 vhdl-sources += vendor_framed_pair_dual.vhd
+vhdl-sources += vendor_framed_streams.vhd
 
 deps += nsl_clocking.async
 deps += nsl_logic.bool
@@ -15,3 +16,5 @@ deps += nsl_usb.usb
 deps += nsl_usb.utmi
 deps += nsl_bnoc.framed
 deps += nsl_bnoc.pipe
+deps += nsl_bnoc.axi_adapter
+deps += nsl_amba.axi4_stream

@@ -2,7 +2,7 @@ library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 
-library nsl_usb, nsl_data, nsl_logic, nsl_bnoc;
+library nsl_usb, nsl_data, nsl_logic, nsl_bnoc, nsl_amba;
 use nsl_usb.utmi.all;
 use nsl_usb.device.all;
 use nsl_usb.usb.all;
@@ -202,6 +202,55 @@ package func is
       phy_system_i : in  nsl_usb.utmi.utmi_system_phy2sie
       );
   end component vendor_framed_pair;
+
+  -- Geometry of vendor_framed_streams' streams: one byte per beat, a frame
+  -- ends on last.
+  constant vendor_framed_stream_config_c : nsl_amba.axi4_stream.config_t
+    := nsl_amba.axi4_stream.config(bytes => 1, last => true);
+
+  -- One vendor-specific interface holding in_count_c bulk IN endpoints,
+  -- numbered 1 to in_count_c, and out_count_c bulk OUT endpoints, numbered
+  -- 1 to out_count_c.  Each endpoint is a framed one: a frame ends on a
+  -- short packet, and a frame whose length is a whole number of packets on
+  -- a zero-length one.  Endpoint i of each direction is element i of its
+  -- stream vector, vendor_framed_stream_config_c, in the phy clock domain
+  -- and reset by app_reset_n_o.
+  component vendor_framed_streams is
+    generic (
+      vendor_id_c            : unsigned(15 downto 0);
+      product_id_c           : unsigned(15 downto 0);
+      device_version_c       : unsigned(15 downto 0);
+      manufacturer_c         : string                := null_string;
+      product_c              : string                := null_string;
+      serial_c               : string                := null_string;
+      hs_supported_c         : boolean               := false;
+      self_powered_c         : boolean               := false;
+      phy_clock_rate_c : integer := 60000000;
+      in_count_c : endpoint_idx_t;
+      out_count_c : endpoint_idx_t;
+      framed_fs_mps_l2_c : integer range 3 to 6 := 6;
+      framed_double_buffer_c : boolean := true
+      );
+    port (
+      reset_n_i     : in  std_ulogic;
+      app_reset_n_o : out std_ulogic;
+      hs_o        : out std_ulogic;
+      suspend_o   : out std_ulogic;
+      online_o    : out std_ulogic;
+
+      -- Host to device, endpoint i OUT on element i.
+      out_o : out nsl_amba.axi4_stream.master_vector(1 to out_count_c);
+      out_i : in  nsl_amba.axi4_stream.slave_vector(1 to out_count_c);
+      -- Device to host, endpoint i IN on element i.
+      in_i  : in  nsl_amba.axi4_stream.master_vector(1 to in_count_c);
+      in_o  : out nsl_amba.axi4_stream.slave_vector(1 to in_count_c);
+
+      phy_data_o   : out nsl_usb.utmi.utmi_data8_sie2phy;
+      phy_data_i   : in  nsl_usb.utmi.utmi_data8_phy2sie;
+      phy_system_o : out nsl_usb.utmi.utmi_system_sie2phy;
+      phy_system_i : in  nsl_usb.utmi.utmi_system_phy2sie
+      );
+  end component;
 
   -- Two vendor-specific interfaces, each a framed bulk pair: interface
   -- i uses endpoint i+1 both ways.  Frames end on a short packet, as for
