@@ -55,12 +55,15 @@ architecture beh of axi4_stream_refresh_unpacker is
   constant framed_c : boolean := in_config_c.has_last and out_config_c.has_last;
 
   subtype meta_t is std_ulogic_vector(meta_bytes_c * 8 - 1 downto 0);
+  -- Never empty, so that the refresh path elaborates without metadata.
+  constant refresh_bytes_c : positive := if_else(meta_bytes_c = 0, 1, meta_bytes_c);
+  subtype refresh_t is std_ulogic_vector(refresh_bytes_c * 8 - 1 downto 0);
 
   type regs_t is
   record
     meta: meta_t;
     -- Refresh being received, and how many of its bytes are still due.
-    refresh: meta_t;
+    refresh: refresh_t;
     refresh_left: natural range 0 to meta_bytes_c;
 
     data: byte_string(0 to width_c - 1);
@@ -139,7 +142,7 @@ begin
           v.error := true;
           v.refresh_left := 0;
         elsif meta_bytes_c = 1 then
-          v.meta := v.refresh;
+          v.meta := v.refresh(meta_t'range);
         end if;
 
       elsif r.refresh_left /= 0 then
@@ -149,7 +152,7 @@ begin
           v.error := true;
           v.refresh_left := 0;
         elsif r.refresh_left = 1 then
-          v.meta := v.refresh;
+          v.meta := v.refresh(meta_t'range);
         end if;
 
       else

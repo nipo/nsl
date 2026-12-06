@@ -57,6 +57,8 @@ architecture beh of axi4_stream_refresh_packer is
   constant width_c : positive := in_config_c.data_width;
 
   subtype meta_t is std_ulogic_vector(meta_bytes_c * 8 - 1 downto 0);
+  -- Never empty, so that the refresh path elaborates without metadata.
+  constant refresh_bytes_c : positive := if_else(meta_bytes_c = 0, 1, meta_bytes_c);
 
   type state_t is (
     ST_RESET,
@@ -75,8 +77,8 @@ architecture beh of axi4_stream_refresh_packer is
     -- Next beat starts a frame.
     first: boolean;
 
-    refresh: byte_string(0 to meta_bytes_c - 1);
-    refresh_index: natural range 0 to meta_bytes_c;
+    refresh: byte_string(0 to refresh_bytes_c - 1);
+    refresh_index: natural range 0 to refresh_bytes_c - 1;
 
     -- Kept bytes of the beat being emitted, compacted.
     data: byte_string(0 to width_c - 1);
@@ -130,7 +132,7 @@ architecture beh of axi4_stream_refresh_packer is
     if meta_bytes_c /= 0
       and (not v.sent_valid or v.sent /= meta
            or (refresh_every_frame_c and v.first)) then
-      v.refresh := to_be(unsigned(meta));
+      v.refresh(0 to meta_bytes_c - 1) := to_be(unsigned(meta));
       v.refresh_index := 0;
       v.sent := meta;
       v.sent_valid := true;
