@@ -95,11 +95,15 @@ package fixed_point is
     -- form of a constant multiplier for it to be computed with shifts
     -- and adds rather than a multiplier.
     max_terms: positive;
+    -- Multipliers in a product of two complex values: 4, or 3 at the
+    -- cost of adders before and after them.
+    complex_multipliers: natural range 3 to 4;
   end record;
 
-  constant q_impl_default_c : q_impl_t := (max_terms => 2);
+  constant q_impl_default_c : q_impl_t := (max_terms => 2, complex_multipliers => 4);
 
-  function q_impl(max_terms: positive := 2) return q_impl_t;
+  function q_impl(max_terms: positive := 2;
+                  complex_multipliers: natural range 3 to 4 := 4) return q_impl_t;
 
   -- Format factory. Fails if msb < lsb or if width exceeds
   -- q_max_width_c.
@@ -290,10 +294,11 @@ package body fixed_point is
     return ret;
   end function;
 
-  function q_impl(max_terms: positive := 2) return q_impl_t
+  function q_impl(max_terms: positive := 2;
+                  complex_multipliers: natural range 3 to 4 := 4) return q_impl_t
   is
   begin
-    return (max_terms => max_terms);
+    return (max_terms => max_terms, complex_multipliers => complex_multipliers);
   end function;
 
   function width(c: q_config_t) return natural

@@ -8,6 +8,9 @@ allowing mixed signedness and formats on operands.
 
 * `Fixed point <fixed_point/>`_ formats, values and operations,
 
+* `Complex <complex/>`_ values sharing one format for both parts,
+  with complex products built from four or three multipliers,
+
 * `Serialization <serialization/>`_ of values and vectors to byte
   strings, with configurable container size, alignment, padding and
   byte order,
