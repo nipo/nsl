@@ -26,16 +26,14 @@ architecture beh of mii_flit_to_committed is
     IN_IDLE,
     IN_PRE,
     IN_DATA,
-    IN_COMMIT,
-    IN_CANCEL
+    IN_COMMIT
     );
 
   type out_state_t is (
     OUT_RESET,
     OUT_IDLE,
     OUT_DATA,
-    OUT_COMMIT,
-    OUT_CANCEL
+    OUT_COMMIT
     );
 
   constant fifo_depth_c : integer := 2;
@@ -141,12 +139,6 @@ begin
         if r.out_state = OUT_IDLE and r.fifo_fillness = 0 then
           rin.in_state <= IN_IDLE;
         end if;
-
-      when IN_CANCEL =>
-        if valid_i = '1' and flit_i.valid = '0' and flit_i.error = '0'
-          and r.out_state = OUT_IDLE and r.fifo_fillness = 0 then
-          rin.in_state <= IN_IDLE;
-        end if;
     end case;
 
     case r.out_state is
@@ -173,12 +165,10 @@ begin
           or (committed_i.ready = '1' and r.fifo_fillness = 1) then
           if r.in_state = IN_COMMIT then
             rin.out_state <= OUT_COMMIT;
-          elsif r.in_state = IN_CANCEL then
-            rin.out_state <= OUT_CANCEL;
           end if;
         end if;
 
-      when OUT_COMMIT | OUT_CANCEL =>
+      when OUT_COMMIT =>
         if committed_i.ready = '1' then
           rin.out_state <= OUT_IDLE;
           rin.fifo_fillness <= 0;
@@ -219,11 +209,6 @@ begin
         committed_o.last <= '1';
         committed_o.data <= x"00";
         committed_o.data(0) <= to_logic(not r.in_overflow and not r.in_error_seen);
-        
-      when OUT_CANCEL =>
-        committed_o.valid <= '1';
-        committed_o.last <= '1';
-        committed_o.data <= x"00";
     end case;
   end process;
   
