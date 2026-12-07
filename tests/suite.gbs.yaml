@@ -519,6 +519,12 @@ projects:
   - name: inet_mii_flit_back_to_back
     path: inet/mii_flit_back_to_back
     tags: [ghdl, yavs, simulation]
+  - name: inet_mii_flit_from_committed
+    path: inet/mii_flit_from_committed
+    tags: [ghdl, yavs, simulation]
+  - name: inet_mii_flit_from_axi4_stream
+    path: inet/mii_flit_from_axi4_stream
+    tags: [ghdl, yavs, simulation]
   - name: inet_mii_timestamping
     path: inet/mii_timestamping
     tags: [ghdl, yavs, simulation]

@@ -118,10 +118,8 @@ begin
                 end if;
 
             when IN_COMMIT =>
-                if r.out_state = OUT_IPG then
-                    rin.tx_err <= '0';
-                    rin.in_state <= IN_IDLE;
-                end if;
+                -- The OUT state machine resets the IN state machine
+                null;
         end case;
 
         case r.out_state is
@@ -173,6 +171,8 @@ begin
                     if r.in_state = IN_COMMIT then
                         rin.out_state <= OUT_IPG;
                         rin.out_counter <= ipg_c / 8 - 1;
+                        rin.tx_err <= '0';
+                        rin.in_state <= IN_IDLE;
                     end if;
                 end if;
         end case;

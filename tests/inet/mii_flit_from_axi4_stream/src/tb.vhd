@@ -103,6 +103,33 @@ begin
           user_flip_beat_s,
           data1 => byte_range(x"00", x"ff") & byte_range(x"00", x"ff"),
           data2 => eth_packet_overhead_adder(byte_range(x"00", x"ff") & byte_range(x"00", x"ff")));
+        log_info("===== Test 7: 1 and 2 byte packets queued behind long ones (should pass through, not merged) =====");
+        -- Every frame is queued before the first one is sent, so each
+        -- one is offered as soon as the previous one is taken. A frame
+        -- that fits in the DUT's 2-byte FIFO is then taken whole
+        -- during the inter-frame gap of the previous one.
+        frame_queue_put(in_axi_q, data => byte_range(x"00", x"3f"), user => "0");
+        frame_queue_put(in_axi_q, data => from_hex("a5"), user => "0");
+        frame_queue_put(in_axi_q, data => from_hex("5a3c"), user => "0");
+        frame_queue_put(in_axi_q, data => byte_range(x"40", x"7f"), user => "0");
+        frame_queue_put(in_axi_q, data => from_hex("c3e1"), user => "0");
+        frame_queue_put(in_axi_q, data => from_hex("7e"), user => "0");
+        frame_queue_put(in_axi_q, data => byte_range(x"80", x"93"), user => "0");
+        frame_queue_check(out_flit_q, data => eth_packet_overhead_adder(byte_range(x"00", x"3f")),
+                          user => "0", timeout => 100 us);
+        frame_queue_check(out_flit_q, data => eth_packet_overhead_adder(from_hex("a5")),
+                          user => "0", timeout => 100 us);
+        frame_queue_check(out_flit_q, data => eth_packet_overhead_adder(from_hex("5a3c")),
+                          user => "0", timeout => 100 us);
+        frame_queue_check(out_flit_q, data => eth_packet_overhead_adder(byte_range(x"40", x"7f")),
+                          user => "0", timeout => 100 us);
+        frame_queue_check(out_flit_q, data => eth_packet_overhead_adder(from_hex("c3e1")),
+                          user => "0", timeout => 100 us);
+        frame_queue_check(out_flit_q, data => eth_packet_overhead_adder(from_hex("7e")),
+                          user => "0", timeout => 100 us);
+        frame_queue_check(out_flit_q, data => eth_packet_overhead_adder(byte_range(x"80", x"93")),
+                          user => "0", timeout => 100 us);
+        wait for 1000 ns;
         log_info("===== Some random packets =====");
         while pkt_played_v /= 200 loop
             uniform(seed1_v, seed2_v, rand_v);

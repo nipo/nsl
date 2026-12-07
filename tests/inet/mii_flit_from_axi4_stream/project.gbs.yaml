@@ -1,0 +1,25 @@
+name: inet_mii_flit_from_axi4_stream
+
+root:
+  name: top
+  deps:
+    - nsl_simulation.driver
+    - nsl_mii.mii
+    - nsl_mii.rgmii
+    - nsl_mii.testing
+    - nsl_amba.axi4_stream
+    - nsl_data.prbs
+    - nsl_clocking.async
+  sources:
+    - file_type: vhdl
+      files:
+        - src/tb.vhd
+
+output:
+  - name: simulation
+    topcell: tb
+    simulation:
+      success_regex: "Terminating with error level: 0"
+    outputs:
+      - type: simulation-log
+        path: simulation.log
