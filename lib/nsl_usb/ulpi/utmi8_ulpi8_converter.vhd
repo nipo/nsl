@@ -337,8 +337,8 @@ begin
 
     -- 3.8.2.4: If dir was previously low, the PHY will assert both
     -- dir and nxt so that the Link knows immediately that this is a
-    -- USB receive packet.
-    if r.last_dir = '0' and ulpi_i.dir = '1' then
+    -- USB receive packet. With nxt low, an RX CMD follows.
+    if r.last_dir = '0' and ulpi_i.dir = '1' and ulpi_i.nxt = '1' then
       rin.rx_active <= '1';
     end if;
   end process;
