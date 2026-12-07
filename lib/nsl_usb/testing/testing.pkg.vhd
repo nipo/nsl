@@ -183,6 +183,9 @@ package body testing is
     log_debug("* Init");
     p2s.system.line_state <= USB_SYMBOL_SE0;
     p2s.system.clock <= '0';
+    p2s.system.vbus <= utmi_vbus_valid_c;
+    p2s.system.id <= '1';
+    p2s.system.host_disconnect <= '0';
     p2s.data.tx_ready <= '0';
     p2s.data.rx_active <= '0';
     p2s.data.rx_error <= '0';

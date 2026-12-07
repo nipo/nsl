@@ -243,6 +243,7 @@ begin
   moore: process(r) is
   begin
     phy_system_o.suspend <= false;
+    phy_system_o.otg <= utmi_otg_none_c;
 
     case r.state is
       when ST_RESET | ST_FS_RESET | ST_RESET_HANDSHAKE_ENTER =>
@@ -281,22 +282,22 @@ begin
     case r.state is
       when ST_ATTACH_WAIT =>
         phy_system_o.op_mode <= UTMI_OP_MODE_NON_DRIVING;
-        phy_system_o.xcvr_select <= UTMI_MODE_FS;
+        phy_system_o.xcvr_select <= UTMI_XCVR_FS;
         phy_system_o.term_select <= UTMI_MODE_FS;
 
       when ST_RESET_HANDSHAKE_ENTER | ST_RESET_HANDSHAKE_SEND
         | ST_RESET_HANDSHAKE_RECEIVE =>
-        phy_system_o.xcvr_select <= UTMI_MODE_HS;
+        phy_system_o.xcvr_select <= UTMI_XCVR_HS;
         phy_system_o.term_select <= UTMI_MODE_FS;
         phy_system_o.op_mode <= UTMI_OP_MODE_STUFF_DIS;
 
       when ST_HS_DEFAULT =>
-        phy_system_o.xcvr_select <= UTMI_MODE_HS;
+        phy_system_o.xcvr_select <= UTMI_XCVR_HS;
         phy_system_o.term_select <= UTMI_MODE_HS;
         phy_system_o.op_mode <= UTMI_OP_MODE_NORMAL;
 
       when others =>
-        phy_system_o.xcvr_select <= UTMI_MODE_FS;
+        phy_system_o.xcvr_select <= UTMI_XCVR_FS;
         phy_system_o.term_select <= UTMI_MODE_FS;
         phy_system_o.op_mode <= UTMI_OP_MODE_NORMAL;
 

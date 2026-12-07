@@ -34,6 +34,10 @@ begin
 
   utmi_data_o <= utmi_data after 2 ns;
   utmi_system_o.clock <= ref_clock_i;
+  -- No VBUS sensing, no OTG
+  utmi_system_o.vbus <= utmi_vbus_valid_c;
+  utmi_system_o.id <= '1';
+  utmi_system_o.host_disconnect <= '0';
 
   bus_o.dp_pullup_en <= '1' when utmi_system_i.term_select = UTMI_MODE_FS
                         and utmi_system_i.op_mode /= UTMI_OP_MODE_NON_DRIVING else '0';

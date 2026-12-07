@@ -73,13 +73,16 @@ architecture beh of utmi8_ulpi8_converter is
 
     -- status
     line_state : usb_symbol_t;
+    vbus : utmi_vbus_phy2sie;
+    id : std_ulogic;
     host_disconnect, rx_active, rx_error : std_ulogic;
 
     -- control
-    xcvr_select : utmi_mode_t;
+    xcvr_select : utmi_xcvr_select_t;
     term_select : utmi_mode_t;
     suspend : boolean;
     op_mode : utmi_op_mode_t;
+    otg : utmi_otg_sie2phy;
 
     func_ctrl_dirty : boolean;
     smsc_swap_dirty : boolean;
@@ -118,7 +121,7 @@ begin
     if utmi_system_i.reset = '1' then
       rin.func_ctrl_dirty <= true;
       rin.otg_ctrl_dirty <= true;
-      rin.xcvr_select <= UTMI_MODE_FS;
+      rin.xcvr_select <= UTMI_XCVR_FS;
       rin.term_select <= UTMI_MODE_HS;
       rin.op_mode <= UTMI_OP_MODE_NORMAL;
       rin.suspend <= false;
@@ -131,10 +134,15 @@ begin
         rin.smsc_swap_dirty <= ulpi_phy_dpdm_swap_method(phy_model_c) = DPDM_SWAP_SMSC;
         rin.ti_swap_dirty <= ulpi_phy_dpdm_swap_method(phy_model_c) = DPDM_SWAP_TI;
         rin.otg_ctrl_dirty <= true;
-        rin.xcvr_select <= UTMI_MODE_FS;
+        rin.xcvr_select <= UTMI_XCVR_FS;
         rin.term_select <= UTMI_MODE_HS;
         rin.op_mode <= UTMI_OP_MODE_NORMAL;
         rin.suspend <= false;
+        rin.otg <= utmi_otg_none_c;
+        -- Status until the first RX CMD
+        rin.vbus <= to_vbus("00");
+        rin.id <= '1';
+        rin.host_disconnect <= '0';
         rin.state <= ST_RX;
 
       when ST_RX =>
@@ -142,6 +150,8 @@ begin
         if ulpi_i.dir = '1' and r.last_dir = '1' then
           if ulpi_i.nxt = '0' then
             rin.line_state <= to_usb_symbol(ulpi_i.data(1 downto 0));
+            rin.vbus <= to_vbus(ulpi_i.data(3 downto 2));
+            rin.id <= ulpi_i.data(6);
             case ulpi_i.data(5 downto 4) is
               when "00" =>
                 rin.rx_active <= '0';
@@ -300,6 +310,11 @@ begin
       rin.func_ctrl_dirty <= true;
     end if;
 
+    if r.otg /= utmi_system_i.otg then
+      rin.otg <= utmi_system_i.otg;
+      rin.otg_ctrl_dirty <= true;
+    end if;
+
     case r.state is
       when ST_RESET =>
         null;
@@ -309,7 +324,6 @@ begin
           rin.state <= ST_TX_IDLE;
           rin.rx_active <= '0';
           rin.rx_error <= '0';
-          rin.host_disconnect <= '0';
         end if;
 
       when others =>
@@ -318,7 +332,6 @@ begin
           rin.rx_valid <= '0';
           rin.rx_active <= '0';
           rin.rx_error <= '0';
-          rin.host_disconnect <= '0';
         end if;
     end case;
 
@@ -339,6 +352,9 @@ begin
     ulpi_o.reset <= '0';
 
     utmi_system_o.line_state <= r.line_state;
+    utmi_system_o.vbus <= r.vbus;
+    utmi_system_o.id <= r.id;
+    utmi_system_o.host_disconnect <= r.host_disconnect;
 
     utmi_data_o.tx_ready <= '0';
     utmi_data_o.data <= (others => '-');
@@ -388,6 +404,12 @@ begin
 
       when ST_OTG_CTRL_WRITE_DATA =>
         ulpi_o.data <= (others => '0');
+        ulpi_o.data(1) <= r.otg.dp_pulldown;
+        ulpi_o.data(2) <= r.otg.dm_pulldown;
+        ulpi_o.data(3) <= r.otg.dischrg_vbus;
+        ulpi_o.data(4) <= r.otg.chrg_vbus;
+        ulpi_o.data(5) <= r.otg.drv_vbus;
+        ulpi_o.data(6) <= r.otg.drv_vbus_external;
 
       when ST_FUNC_CTRL_WRITE_CMD =>
         ulpi_o.data <= ulpi_cmd_reg_write(ULPI_REG_FUNC_CTRL_WRITE);
@@ -397,7 +419,7 @@ begin
         ulpi_o.data(6) <= to_logic(not r.suspend);
         ulpi_o.data(4 downto 3) <= to_logic(r.op_mode);
         ulpi_o.data(2) <= to_logic(r.term_select);
-        ulpi_o.data(0) <= to_logic(r.xcvr_select);
+        ulpi_o.data(1 downto 0) <= to_logic(r.xcvr_select);
 
       when ST_TX_START =>
         utmi_data_o.tx_ready <= '1';

@@ -44,10 +44,14 @@ begin
       );
   
   op_mode_s <= std_logic_vector(to_logic(utmi_i.system.op_mode));
-  xcvrselect_s <= "0" & to_logic(utmi_i.system.xcvr_select);
+  xcvrselect_s <= std_logic_vector(to_logic(utmi_i.system.xcvr_select));
   termselect_s <= to_logic(utmi_i.system.term_select);
   utmi_o.system.line_state <= to_usb_symbol(std_ulogic_vector(line_state_s));
   utmi_o.system.clock <= clock_i;
+  -- VBUS, ID and host disconnect are not exposed by this PHY
+  utmi_o.system.vbus <= utmi_vbus_valid_c;
+  utmi_o.system.id <= '1';
+  utmi_o.system.host_disconnect <= '0';
   -- utmi_i.system.suspend ?
   
   inst: work.softphy.usb2_0_softphy_top
