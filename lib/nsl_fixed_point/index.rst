@@ -10,4 +10,7 @@ allowing mixed signedness and formats on operands.
 
 * `Serialization <serialization/>`_ of values and vectors to byte
   strings, with configurable container size, alignment, padding and
-  byte order.
+  byte order,
+
+* `Stream <stream/>`_ accessors carrying vectors of samples over
+  AXI4-Stream beats.

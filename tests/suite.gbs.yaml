@@ -388,6 +388,9 @@ projects:
   - name: fixed_point_serialization
     path: fixed_point_serialization
     tags: [ghdl, yavs, simulation]
+  - name: fixed_point_stream
+    path: fixed_point_stream
+    tags: [ghdl, yavs, simulation]
   - name: float
     path: float
     tags: [ghdl, yavs, simulation]
