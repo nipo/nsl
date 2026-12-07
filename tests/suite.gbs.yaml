@@ -540,6 +540,15 @@ projects:
   - name: inet_rmii
     path: inet/rmii
     tags: [ghdl, yavs, simulation]
+  - name: inet_rmii_axi4_stream
+    path: inet/rmii_axi4_stream
+    tags: [ghdl, yavs, simulation]
+  - name: inet_rgmii
+    path: inet/rgmii
+    tags: [ghdl, yavs, simulation]
+  - name: inet_rgmii_axi4_stream
+    path: inet/rgmii_axi4_stream
+    tags: [ghdl, yavs, simulation]
   - name: inet_switching_bridge
     path: inet/switching/bridge
     tags: [ghdl, yavs, simulation]
