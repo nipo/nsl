@@ -16,6 +16,7 @@ backend-agnostic implementations.
    video
    nsl_memory/index
    nsl_math/index
+   nsl_fixed_point/index
    nsl_data/index
    nsl_pcapng/index
    nsl_clocking/index
