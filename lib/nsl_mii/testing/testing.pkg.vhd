@@ -306,7 +306,9 @@ package body testing is
 
     for i in data'range
     loop
-      rgmii_put_byte(rgmii, data(i), error_at_byte /= i, error_at_byte = i, speed);
+      -- A receive error is DV and ER together. ER without DV would
+      -- be carrier extension or false carrier, not data.
+      rgmii_put_byte(rgmii, data(i), true, error_at_byte = i, speed);
     end loop;
   end procedure;
 
@@ -555,7 +557,9 @@ package body testing is
 
     for i in data'range
     loop
-      mii_put_byte(mii, data(i), error_at_byte /= i, error_at_byte = i, speed);
+      -- A receive error is DV and ER together. ER without DV would
+      -- be carrier extension or false carrier, not data.
+      mii_put_byte(mii, data(i), true, error_at_byte = i, speed);
     end loop;
   end procedure;
 
