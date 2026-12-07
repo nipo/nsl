@@ -1,0 +1,27 @@
+name: inet_rgmii
+
+root:
+  name: top
+  deps:
+    - nsl_simulation.driver
+    - nsl_simulation.logging
+    - nsl_mii.rgmii
+    - nsl_mii.link
+    - nsl_mii.testing
+    - nsl_bnoc.committed
+    - nsl_bnoc.framed
+    - nsl_data.bytestream
+    - nsl_data.text
+  sources:
+    - file_type: vhdl
+      files:
+        - src/tb.vhd
+
+output:
+  - name: simulation
+    topcell: tb
+    simulation:
+      success_regex: "Terminating with error level: 0"
+    outputs:
+      - type: simulation-log
+        path: simulation.log
