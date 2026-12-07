@@ -1,0 +1,23 @@
+name: inet_mii_flit_to_committed
+
+root:
+  name: top
+  deps:
+    - nsl_simulation.driver
+    - nsl_simulation.logging
+    - nsl_mii.flit
+    - nsl_bnoc.committed
+    - nsl_data.bytestream
+  sources:
+    - file_type: vhdl
+      files:
+        - src/tb.vhd
+
+output:
+  - name: simulation
+    topcell: tb
+    simulation:
+      success_regex: "Terminating with error level: 0"
+    outputs:
+      - type: simulation-log
+        path: simulation.log
