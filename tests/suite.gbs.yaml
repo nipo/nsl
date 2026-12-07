@@ -525,6 +525,9 @@ projects:
   - name: inet_mii_flit_from_axi4_stream
     path: inet/mii_flit_from_axi4_stream
     tags: [ghdl, yavs, simulation]
+  - name: inet_mii_flit_to_committed
+    path: inet/mii_flit_to_committed
+    tags: [ghdl, yavs, simulation]
   - name: inet_mii_timestamping
     path: inet/mii_timestamping
     tags: [ghdl, yavs, simulation]
