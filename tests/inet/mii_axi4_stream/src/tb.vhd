@@ -133,8 +133,8 @@ begin
 
   m2r_prefill_buffer: nsl_amba.axi4_stream.axi4_stream_prefill_buffer
     generic map (
-      stream_cfg_c => config(1, user => 1, last => true),
-      prefill_count_c => 16
+      config_c => config(1, user => 1, last => true),
+      prefill_count_c => 14
     )
     port map(
       reset_n_i => reset_n_s,
