@@ -2,6 +2,7 @@ library ieee;
 use ieee.std_logic_1164.all;
 
 library work, nsl_amba;
+use work.link.all;
 use work.flit.all;
 use work.sgmii.all;
 
@@ -26,6 +27,7 @@ entity sgmii_axi4_stream_driver is
     sgmii_o : out sgmii_m2p_t;
     sgmii_i : in  sgmii_p2m_t;
 
+    link_speed_i : in  link_speed_t := LINK_SPEED_1000;
     link_up_o : out std_ulogic;
 
     rx_o : out nsl_amba.axi4_stream.master_t;
@@ -34,7 +36,7 @@ entity sgmii_axi4_stream_driver is
     tx_i : in  nsl_amba.axi4_stream.master_t;
     tx_o : out nsl_amba.axi4_stream.slave_t
     );
-end entity;
+end entity sgmii_axi4_stream_driver;
 
 architecture beh of sgmii_axi4_stream_driver is
 

@@ -111,7 +111,8 @@ package sgmii is
       sgmii_o : out sgmii_m2p_t;
       sgmii_i : in  sgmii_p2m_t;
 
-      link_up_o : out std_ulogic;
+      link_speed_i : in  link_speed_t := LINK_SPEED_1000;
+      link_up_o    : out std_ulogic;
 
       rx_o : out nsl_amba.axi4_stream.master_t;
       rx_i : in  nsl_amba.axi4_stream.slave_t;
