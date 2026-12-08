@@ -1,6 +1,7 @@
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
+use ieee.math_real.all;
 
 library nsl_bnoc;
 
@@ -107,13 +108,14 @@ package body ina229 is
   function sck_divisor(clock_hz : real; sck_hz : real := 10.0e6)
     return natural
   is
-    variable ret : natural := 1;
+    constant ratio : real := clock_hz / sck_hz / 2.0;
   begin
-    while ret < 128 and clock_hz / real(2 * ret) > sck_hz
-    loop
-      ret := ret + 1;
-    end loop;
-    return ret;
+    if ratio <= 1.0 then
+      return 1;
+    end if;
+    assert ratio <= 128.0
+      report "SCK cannot be that slow" severity failure;
+    return integer(ceil(ratio));
   end function;
 
   function register_address(reg : register_t) return natural

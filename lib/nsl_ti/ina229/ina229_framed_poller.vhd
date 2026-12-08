@@ -2,8 +2,8 @@ library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 
-library nsl_bnoc, nsl_spi, nsl_data, work;
-use nsl_data.bytestream.all;
+library nsl_bnoc, nsl_spi, work;
+use nsl_spi.transactor.all;
 use work.ina229.all;
 
 entity ina229_framed_poller is
@@ -30,39 +30,12 @@ end entity;
 
 architecture beh of ina229_framed_poller is
 
-  -- Divisor, select (mode 1), full-duplex shift command
-  constant prefix_c : byte_string := nsl_spi.transactor.spi_div(divisor_c)
-                                     & nsl_spi.transactor.spi_select(slave_no_c, mode => 1);
-  constant unselect_c : byte := "00000111";
-  -- Prefix, shift command, register command, up to 3 data bytes,
-  -- unselect
-  constant frame_max_c : natural := prefix_c'length + 1 + 1 + 3 + 1;
-  -- The response echoes command bytes and replaces the shifted bytes
-  -- by the ones read. First read byte comes with the register command.
-  constant data_offset_c : natural := prefix_c'length + 2;
+  constant div_c : unsigned(6 downto 0) := to_unsigned(divisor_c - 1, 7);
+  constant cs_c : std_ulogic_vector(2 downto 0) := std_ulogic_vector(to_unsigned(slave_no_c, 3));
 
-  subtype frame_t is byte_string(0 to frame_max_c-1);
-
-  function frame(reg : register_t) return frame_t
-  is
-    variable ret : frame_t := (others => x"00");
-    constant n : natural := register_bytes(reg);
-    constant mosi : byte_string(0 to n) := (others => x"00");
-    constant shift : byte_string := nsl_spi.transactor.spi_shift(mosi, true);
-  begin
-    ret(0 to prefix_c'length-1) := prefix_c;
-    ret(prefix_c'length) := shift(shift'left);
-    -- Address, 0, read
-    ret(prefix_c'length + 1) := std_ulogic_vector(to_unsigned(register_address(reg), 6)) & "01";
-    ret(data_offset_c + n) := unselect_c;
-    return ret;
-  end function;
-
-  function frame_size(reg : register_t) return natural
-  is
-  begin
-    return data_offset_c + register_bytes(reg) + 1;
-  end function;
+  -- Response bytes before the register value: echoes of DIVH, DIVL,
+  -- SELECT and SHIFT_IO, then the byte read with the register command.
+  constant rsp_skip_c : natural := 5;
 
   function first_register return register_t
   is
@@ -94,23 +67,37 @@ architecture beh of ina229_framed_poller is
     return cur;
   end function;
 
-  type state_t is (
-    ST_RESET,
-    ST_GAP,
-    ST_IDLE,
-    ST_SEND,
-    ST_RECV,
-    ST_STORE
+  type cmd_state_t is (
+    ST_CMD_RESET,
+    ST_CMD_GAP,
+    ST_CMD_IDLE,
+    ST_CMD_DIVH,
+    ST_CMD_DIVL,
+    ST_CMD_SELECT,
+    ST_CMD_SHIFT,
+    ST_CMD_ADDR,
+    ST_CMD_DATA,
+    ST_CMD_UNSELECT,
+    ST_CMD_WAIT
+    );
+
+  type rsp_state_t is (
+    ST_RSP_IDLE,
+    ST_RSP_SKIP,
+    ST_RSP_DATA,
+    ST_RSP_UNSELECT,
+    ST_RSP_FLUSH,
+    ST_RSP_STORE
     );
 
   type regs_t is record
-    state : state_t;
+    cmd_state : cmd_state_t;
+    rsp_state : rsp_state_t;
     reg : register_t;
-    frame : frame_t;
-    size : natural range 0 to frame_max_c;
-    cmd_index, rsp_index : natural range 0 to frame_max_c;
-    word : value_t;
+    -- Bytes left in the current command or response step
+    cmd_left, rsp_left : natural range 0 to rsp_skip_c;
     gap : natural range 0 to frame_gap_c;
+    word : value_t;
     result : result_vector;
   end record;
 
@@ -124,7 +111,8 @@ begin
       r <= rin;
     end if;
     if reset_n_i = '0' then
-      r.state <= ST_RESET;
+      r.cmd_state <= ST_CMD_RESET;
+      r.rsp_state <= ST_RSP_IDLE;
       r.result <= (others => result_none_c);
     end if;
   end process;
@@ -132,73 +120,128 @@ begin
   transition: process(r, cmd_i, rsp_i, enable_i)
   begin
     rin <= r;
+
     for reg in register_t
     loop
       rin.result(reg).strobe <= '0';
     end loop;
 
-    -- Responses are taken as they come, the transactor may send them
-    -- while commands are still going.
-    if (r.state = ST_SEND or r.state = ST_RECV) and rsp_i.valid = '1' then
-      if r.rsp_index >= data_offset_c
-        and r.rsp_index < r.size - 1 then
-        rin.word <= r.word(15 downto 0) & std_ulogic_vector(rsp_i.data);
-      end if;
-      if r.rsp_index /= frame_max_c then
-        rin.rsp_index <= r.rsp_index + 1;
-      end if;
-      if rsp_i.last = '1' then
-        rin.state <= ST_STORE;
-      end if;
-    end if;
-
-    case r.state is
-      when ST_RESET =>
+    case r.cmd_state is
+      when ST_CMD_RESET =>
         rin.reg <= first_register;
-        rin.gap <= 0;
-        rin.state <= ST_IDLE;
+        rin.cmd_state <= ST_CMD_IDLE;
 
-      when ST_GAP =>
+      when ST_CMD_GAP =>
         if r.gap /= 0 then
           rin.gap <= r.gap - 1;
         else
-          rin.state <= ST_IDLE;
+          rin.cmd_state <= ST_CMD_IDLE;
         end if;
 
-      when ST_IDLE =>
+      when ST_CMD_IDLE =>
         if enable_i = '1' then
-          rin.frame <= frame(r.reg);
-          rin.size <= frame_size(r.reg);
-          rin.word <= (others => '0');
-          rin.cmd_index <= 0;
-          rin.rsp_index <= 0;
-          rin.state <= ST_SEND;
+          rin.cmd_state <= ST_CMD_DIVH;
         end if;
 
-      when ST_SEND =>
+      when ST_CMD_DIVH =>
         if cmd_i.ready = '1' then
-          if r.cmd_index = r.size - 1 then
-            if not (rsp_i.valid = '1' and rsp_i.last = '1') then
-              rin.state <= ST_RECV;
-            end if;
+          rin.cmd_state <= ST_CMD_DIVL;
+        end if;
+
+      when ST_CMD_DIVL =>
+        if cmd_i.ready = '1' then
+          rin.cmd_state <= ST_CMD_SELECT;
+        end if;
+
+      when ST_CMD_SELECT =>
+        if cmd_i.ready = '1' then
+          rin.cmd_state <= ST_CMD_SHIFT;
+        end if;
+
+      when ST_CMD_SHIFT =>
+        if cmd_i.ready = '1' then
+          rin.cmd_state <= ST_CMD_ADDR;
+        end if;
+
+      when ST_CMD_ADDR =>
+        if cmd_i.ready = '1' then
+          rin.cmd_left <= register_bytes(r.reg) - 1;
+          rin.cmd_state <= ST_CMD_DATA;
+        end if;
+
+      when ST_CMD_DATA =>
+        if cmd_i.ready = '1' then
+          if r.cmd_left = 0 then
+            rin.cmd_state <= ST_CMD_UNSELECT;
+          else
+            rin.cmd_left <= r.cmd_left - 1;
           end if;
-          rin.cmd_index <= r.cmd_index + 1;
         end if;
 
-      when ST_RECV =>
-        null;
-
-      when ST_STORE =>
-        if register_bytes(r.reg) = 2 then
-          rin.result(r.reg).value <= x"00" & r.word(15 downto 0);
-        else
-          rin.result(r.reg).value <= r.word;
+      when ST_CMD_UNSELECT =>
+        if cmd_i.ready = '1' then
+          rin.cmd_state <= ST_CMD_WAIT;
         end if;
+
+      when ST_CMD_WAIT =>
+        if r.rsp_state = ST_RSP_IDLE then
+          rin.reg <= next_register(r.reg);
+          rin.gap <= frame_gap_c;
+          rin.cmd_state <= ST_CMD_GAP;
+        end if;
+    end case;
+
+    case r.rsp_state is
+      when ST_RSP_IDLE =>
+        if r.cmd_state = ST_CMD_DIVH then
+          rin.rsp_left <= rsp_skip_c - 1;
+          rin.rsp_state <= ST_RSP_SKIP;
+        end if;
+
+      when ST_RSP_SKIP =>
+        if rsp_i.valid = '1' then
+          if rsp_i.last = '1' then
+            rin.rsp_state <= ST_RSP_IDLE;
+          elsif r.rsp_left = 0 then
+            rin.rsp_left <= register_bytes(r.reg) - 1;
+            rin.word <= (others => '0');
+            rin.rsp_state <= ST_RSP_DATA;
+          else
+            rin.rsp_left <= r.rsp_left - 1;
+          end if;
+        end if;
+
+      when ST_RSP_DATA =>
+        if rsp_i.valid = '1' then
+          rin.word <= r.word(15 downto 0) & rsp_i.data;
+          if rsp_i.last = '1' then
+            rin.rsp_state <= ST_RSP_IDLE;
+          elsif r.rsp_left = 0 then
+            rin.rsp_state <= ST_RSP_UNSELECT;
+          else
+            rin.rsp_left <= r.rsp_left - 1;
+          end if;
+        end if;
+
+      when ST_RSP_UNSELECT =>
+        if rsp_i.valid = '1' then
+          if rsp_i.last = '1' then
+            rin.rsp_state <= ST_RSP_STORE;
+          else
+            rin.rsp_state <= ST_RSP_FLUSH;
+          end if;
+        end if;
+
+      when ST_RSP_FLUSH =>
+        if rsp_i.valid = '1' and rsp_i.last = '1' then
+          rin.rsp_state <= ST_RSP_IDLE;
+        end if;
+
+      when ST_RSP_STORE =>
+        rin.result(r.reg).value <= r.word;
         rin.result(r.reg).valid <= '1';
         rin.result(r.reg).strobe <= '1';
-        rin.reg <= next_register(r.reg);
-        rin.gap <= frame_gap_c;
-        rin.state <= ST_GAP;
+        rin.rsp_state <= ST_RSP_IDLE;
     end case;
   end process;
 
@@ -206,25 +249,49 @@ begin
   begin
     cmd_o.valid <= '0';
     cmd_o.data <= (others => '-');
-    cmd_o.last <= '-';
-    rsp_o.ready <= '0';
+    cmd_o.last <= '0';
 
-    case r.state is
-      when ST_SEND =>
+    case r.cmd_state is
+      when ST_CMD_DIVH =>
         cmd_o.valid <= '1';
-        cmd_o.data <= r.frame(r.cmd_index);
-        if r.cmd_index = r.size - 1 then
-          cmd_o.last <= '1';
-        else
-          cmd_o.last <= '0';
-        end if;
-        rsp_o.ready <= '1';
+        cmd_o.data <= SPI_CMD_DIVH(7 downto 4) & std_ulogic_vector(div_c(6 downto 3));
 
-      when ST_RECV =>
-        rsp_o.ready <= '1';
+      when ST_CMD_DIVL =>
+        cmd_o.valid <= '1';
+        cmd_o.data <= SPI_CMD_DIVL(7 downto 3) & std_ulogic_vector(div_c(2 downto 0));
+
+      when ST_CMD_SELECT =>
+        cmd_o.valid <= '1';
+        cmd_o.data <= SPI_CMD_SELECT(7 downto 5) & "01" & cs_c;
+
+      when ST_CMD_SHIFT =>
+        cmd_o.valid <= '1';
+        cmd_o.data <= SPI_CMD_SHIFT_IO(7 downto 6)
+                      & std_ulogic_vector(to_unsigned(register_bytes(r.reg), 6));
+
+      when ST_CMD_ADDR =>
+        cmd_o.valid <= '1';
+        -- Address, 0, read
+        cmd_o.data <= std_ulogic_vector(to_unsigned(register_address(r.reg), 6)) & "01";
+
+      when ST_CMD_DATA =>
+        cmd_o.valid <= '1';
+        cmd_o.data <= x"00";
+
+      when ST_CMD_UNSELECT =>
+        cmd_o.valid <= '1';
+        cmd_o.data <= SPI_CMD_UNSELECT;
+        cmd_o.last <= '1';
 
       when others =>
         null;
+    end case;
+
+    case r.rsp_state is
+      when ST_RSP_SKIP | ST_RSP_DATA | ST_RSP_UNSELECT | ST_RSP_FLUSH =>
+        rsp_o.ready <= '1';
+      when others =>
+        rsp_o.ready <= '0';
     end case;
   end process;
 
