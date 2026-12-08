@@ -405,6 +405,9 @@ projects:
   - name: i2c_transactor_stuck_bus
     path: i2c_transactor/stuck_bus
     tags: [ghdl, yavs, simulation]
+  - name: ina229
+    path: ina229
+    tags: [ghdl, yavs, simulation]
   - name: i2s
     path: i2s
     tags: [ghdl, yavs, simulation]
