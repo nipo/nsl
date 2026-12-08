@@ -182,7 +182,7 @@ architecture beh of xadc_wrapper is
   
 begin
 
-  xadc: xadc
+  inst: xadc
     generic map(
       init_40 => config0(config_c),
       init_41 => config1(config_c, alarms_c),
