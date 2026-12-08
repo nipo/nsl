@@ -167,7 +167,9 @@ begin
 
   -- Dont use this port here
   s_conversion.reset <= not reset_n_i;
-  s_conversion.clock <= clock_i; -- unused, actually
+  -- Conversions are not started by CONVST in continuous mode. The pin
+  -- requires a period of 1 us or more, keep it still.
+  s_conversion.clock <= '0';
   s_conversion.start <= '0';
 
   -- DRP loopback hack explained in UG480 v.1.10.1, "Conversion Phase", p. 72
