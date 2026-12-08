@@ -18,4 +18,6 @@ allowing mixed signedness and formats on operands.
 * `Stream <stream/>`_ accessors carrying vectors of samples over
   AXI4-Stream beats,
 
-* `ROM <rom/>`_ of values given as reals, single and dual port.
+* `ROM <rom/>`_ of values given as reals, single and dual port,
+
+* `RAM <ram/>`_ storing values in their bit width.
