@@ -16,4 +16,6 @@ allowing mixed signedness and formats on operands.
   byte order,
 
 * `Stream <stream/>`_ accessors carrying vectors of samples over
-  AXI4-Stream beats.
+  AXI4-Stream beats,
+
+* `ROM <rom/>`_ of values given as reals, single and dual port.

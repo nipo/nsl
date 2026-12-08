@@ -391,6 +391,9 @@ projects:
   - name: fixed_point_complex
     path: fixed_point_complex
     tags: [ghdl, yavs, simulation]
+  - name: fixed_point_rom
+    path: fixed_point_rom
+    tags: [ghdl, yavs, simulation]
   - name: fixed_point_serialization
     path: fixed_point_serialization
     tags: [ghdl, yavs, simulation]
