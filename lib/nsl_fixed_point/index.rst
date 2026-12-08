@@ -20,4 +20,7 @@ allowing mixed signedness and formats on operands.
 
 * `ROM <rom/>`_ of values given as reals, single and dual port,
 
-* `RAM <ram/>`_ storing values in their bit width.
+* `RAM <ram/>`_ storing values in their bit width,
+
+* `FIFO <fifo/>`_ of sample streams, storing samples in their bit
+  width, single or dual clock.

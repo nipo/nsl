@@ -391,6 +391,9 @@ projects:
   - name: fixed_point_complex
     path: fixed_point_complex
     tags: [ghdl, yavs, simulation]
+  - name: fixed_point_fifo
+    path: fixed_point_fifo
+    tags: [ghdl, yavs, simulation]
   - name: fixed_point_ram
     path: fixed_point_ram
     tags: [ghdl, yavs, simulation]

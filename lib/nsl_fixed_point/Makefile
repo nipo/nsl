@@ -4,3 +4,4 @@ packages += stream
 packages += complex
 packages += rom
 packages += ram
+packages += fifo
