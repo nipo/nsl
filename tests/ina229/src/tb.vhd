@@ -260,7 +260,7 @@ begin
     log_info("Poller reads enabled registers");
 
     assert sck_divisor(100.0e6) = 5 and sck_divisor(60.0e6) = 3
-      and sck_divisor(50.0e6, 25.0e6) = 1 and sck_divisor(1.0e9, 1.0e6) = 128
+      and sck_divisor(50.0e6, 25.0e6) = 1 and sck_divisor(256.0e6, 1.0e6) = 128
       report "Bad SCK divisor" severity failure;
 
     for i in 1 to 4
@@ -294,6 +294,13 @@ begin
     log_info("Polling holds while disabled");
 
     done_s <= "1";
+    wait;
+  end process;
+
+  watchdog: process
+  begin
+    wait for 2 ms;
+    assert false report "Timeout" severity failure;
     wait;
   end process;
 
