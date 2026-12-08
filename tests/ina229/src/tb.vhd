@@ -31,8 +31,7 @@ architecture arch of tb is
   signal mosi_o_s : nsl_io.io.tristated;
 
   signal enable_s : std_ulogic := '1';
-  signal value_s : value_vector;
-  signal valid_s, strobe_s : register_bits;
+  signal result_s : result_vector;
 
   -- Bits seen by the second slave
   signal other_bits_s : natural := 0;
@@ -60,7 +59,8 @@ begin
     generic map(
       registers_c => registers_c,
       slave_no_c => 0,
-      divisor_c => 2,
+      -- 100 MHz clock, 25 MHz SCK
+      divisor_c => sck_divisor(100.0e6, 25.0e6),
       frame_gap_c => 20
       )
     port map(
@@ -71,9 +71,7 @@ begin
       cmd_i => poller_cmd_s.ack,
       rsp_i => poller_rsp_s.req,
       rsp_o => poller_rsp_s.ack,
-      value_o => value_s,
-      valid_o => valid_s,
-      strobe_o => strobe_s
+      result_o => result_s
       );
 
   arbiter: nsl_bnoc.framed.framed_arbitrer
@@ -182,7 +180,7 @@ begin
       while strobes < count
       loop
         wait until rising_edge(clock_s);
-        if strobe_s(REG_CURRENT) = '1' then
+        if result_s(REG_CURRENT).strobe = '1' then
           strobes := strobes + 1;
         end if;
       end loop;
@@ -193,15 +191,15 @@ begin
       for reg in register_t
       loop
         if registers_c(reg) then
-          assert valid_s(reg) = '1'
+          assert result_s(reg).valid = '1'
             report what & ": " & register_t'image(reg) & " not read"
             severity failure;
-          assert value_s(reg) = expected(reg)
+          assert result_s(reg).value = expected(reg)
             report what & ": " & register_t'image(reg) & " reads "
-            & nsl_data.text.to_hex_string(value_s(reg))
+            & nsl_data.text.to_hex_string(result_s(reg).value)
             severity failure;
         else
-          assert valid_s(reg) = '0'
+          assert result_s(reg).valid = '0'
             report what & ": " & register_t'image(reg) & " read"
             severity failure;
         end if;
@@ -261,6 +259,10 @@ begin
     check_values("First rounds");
     log_info("Poller reads enabled registers");
 
+    assert sck_divisor(100.0e6) = 5 and sck_divisor(60.0e6) = 3
+      and sck_divisor(50.0e6, 25.0e6) = 1 and sck_divisor(1.0e9, 1.0e6) = 128
+      report "Bad SCK divisor" severity failure;
+
     for i in 1 to 4
     loop
       host_frame;
@@ -280,7 +282,7 @@ begin
       wait until rising_edge(clock_s);
       for reg in register_t
       loop
-        if strobe_s(reg) = '1' then
+        if result_s(reg).strobe = '1' then
           strobes := strobes + 1;
         end if;
       end loop;

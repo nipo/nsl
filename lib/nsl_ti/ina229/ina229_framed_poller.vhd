@@ -24,9 +24,7 @@ entity ina229_framed_poller is
     rsp_i : in  nsl_bnoc.framed.framed_req;
     rsp_o : out nsl_bnoc.framed.framed_ack;
 
-    value_o : out value_vector;
-    valid_o : out register_bits;
-    strobe_o : out register_bits
+    result_o : out result_vector
     );
 end entity;
 
@@ -113,8 +111,7 @@ architecture beh of ina229_framed_poller is
     cmd_index, rsp_index : natural range 0 to frame_max_c;
     word : value_t;
     gap : natural range 0 to frame_gap_c;
-    value : value_vector;
-    valid, strobe : register_bits;
+    result : result_vector;
   end record;
 
   signal r, rin : regs_t;
@@ -128,16 +125,17 @@ begin
     end if;
     if reset_n_i = '0' then
       r.state <= ST_RESET;
-      r.value <= (others => (others => '0'));
-      r.valid <= (others => '0');
-      r.strobe <= (others => '0');
+      r.result <= (others => result_none_c);
     end if;
   end process;
 
   transition: process(r, cmd_i, rsp_i, enable_i)
   begin
     rin <= r;
-    rin.strobe <= (others => '0');
+    for reg in register_t
+    loop
+      rin.result(reg).strobe <= '0';
+    end loop;
 
     -- Responses are taken as they come, the transactor may send them
     -- while commands are still going.
@@ -192,12 +190,12 @@ begin
 
       when ST_STORE =>
         if register_bytes(r.reg) = 2 then
-          rin.value(r.reg) <= x"00" & r.word(15 downto 0);
+          rin.result(r.reg).value <= x"00" & r.word(15 downto 0);
         else
-          rin.value(r.reg) <= r.word;
+          rin.result(r.reg).value <= r.word;
         end if;
-        rin.valid(r.reg) <= '1';
-        rin.strobe(r.reg) <= '1';
+        rin.result(r.reg).valid <= '1';
+        rin.result(r.reg).strobe <= '1';
         rin.reg <= next_register(r.reg);
         rin.gap <= frame_gap_c;
         rin.state <= ST_GAP;
@@ -230,8 +228,6 @@ begin
     end case;
   end process;
 
-  value_o <= r.value;
-  valid_o <= r.valid;
-  strobe_o <= r.strobe;
+  result_o <= r.result;
 
 end architecture;

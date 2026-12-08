@@ -34,8 +34,30 @@ package ina229 is
   -- - POWER: unsigned power, 3.2 CURRENT_LSB per LSB,
   -- - DIAG_ALRT: alert flags, reading it clears latched alerts.
   subtype value_t is std_ulogic_vector(23 downto 0);
-  type value_vector is array(register_t) of value_t;
-  type register_bits is array(register_t) of std_ulogic;
+
+  type result_t is
+  record
+    -- Last value read
+    value : value_t;
+    -- A value was read since reset
+    valid : std_ulogic;
+    -- Asserted for a cycle when a value is stored
+    strobe : std_ulogic;
+  end record;
+
+  constant result_none_c : result_t := (
+    value => (others => '0'),
+    valid => '0',
+    strobe => '0'
+    );
+
+  type result_vector is array(register_t) of result_t;
+
+  -- Transactor divisor for the fastest SCK at or below sck_hz, from
+  -- the transactor clock (SCK = clock_hz / (2 * divisor)). The
+  -- device accepts up to 10 MHz.
+  function sck_divisor(clock_hz : real; sck_hz : real := 10.0e6)
+    return natural;
 
   -- Reads result registers of an INA229 in turn through an nsl_spi
   -- framed transactor, possibly shared with other devices behind a
@@ -55,7 +77,8 @@ package ina229 is
       registers_c : register_mask_t := vbus_current_c;
       -- Chip select of the device on the transactor
       slave_no_c : natural range 0 to 6;
-      -- SCK = clock_i / (2 * divisor_c), 10 MHz max
+      -- SCK = clock_i / (2 * divisor_c), 10 MHz max, see
+      -- sck_divisor()
       divisor_c : natural range 1 to 128;
       -- Clock cycles between the end of a frame and the start of the
       -- next one, sets the polling rate
@@ -72,18 +95,26 @@ package ina229 is
       rsp_i : in  nsl_bnoc.framed.framed_req;
       rsp_o : out nsl_bnoc.framed.framed_ack;
 
-      -- Last value of each register
-      value_o : out value_vector;
-      -- A value was read since reset
-      valid_o : out register_bits;
-      -- Asserted for a cycle when a value is stored
-      strobe_o : out register_bits
+      -- Result of each register
+      result_o : out result_vector
       );
   end component;
 
 end package ina229;
 
 package body ina229 is
+
+  function sck_divisor(clock_hz : real; sck_hz : real := 10.0e6)
+    return natural
+  is
+    variable ret : natural := 1;
+  begin
+    while ret < 128 and clock_hz / real(2 * ret) > sck_hz
+    loop
+      ret := ret + 1;
+    end loop;
+    return ret;
+  end function;
 
   function register_address(reg : register_t) return natural
   is
