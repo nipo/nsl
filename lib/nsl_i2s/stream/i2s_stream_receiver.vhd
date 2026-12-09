@@ -2,13 +2,16 @@ library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 
-library nsl_amba, nsl_audio, nsl_synthesis;
+library nsl_amba, nsl_audio, nsl_synthesis, nsl_fixed_point;
+use nsl_fixed_point.fixed_point.all;
+use nsl_fixed_point.stream.all;
 use nsl_audio.pcm.all;
 use nsl_audio.pcm_stream.all;
 
 entity i2s_stream_receiver is
   generic(
-    config_c : nsl_audio.pcm_stream.config_t
+    config_c : nsl_fixed_point.stream.q_stream_config_t;
+    frames_per_packet_c : positive := nsl_audio.pcm.block_frame_count_c
     );
   port(
     reset_n_i : in std_ulogic;
@@ -16,7 +19,7 @@ entity i2s_stream_receiver is
 
     valid_i : in std_ulogic;
     channel_i : in std_ulogic;
-    data_i : in unsigned(config_c.sample_bits-1 downto 0);
+    data_i : in unsigned;
 
     out_o : out nsl_amba.axi4_stream.master_t;
     out_i : in nsl_amba.axi4_stream.slave_t;
@@ -27,6 +30,14 @@ end entity;
 
 architecture beh of i2s_stream_receiver is
 
+  constant wire_c : q_config_t := wire_format(config_c.format, data_i'length);
+
+  function sample(word: unsigned) return q_t
+  is
+  begin
+    return resize(config_c.format, wire_c, from_suv(wire_c, std_ulogic_vector(word)));
+  end function;
+
   type regs_t is
   record
     -- A receiver holds valid up for a whole bit clock while the word
@@ -34,11 +45,11 @@ architecture beh of i2s_stream_receiver is
     -- moment it went up rather than the time it stays there.
     valid: std_ulogic;
 
-    -- The frame being put together, channel by channel
-    gathering: frame_t;
+    -- First channel of the frame being put together
+    gathering: unsigned(data_i'length-1 downto 0);
 
     -- Frames already handed over in the packet being built
-    count: natural range 0 to config_c.frames_per_packet-1;
+    count: natural range 0 to frames_per_packet_c-1;
     -- A frame went missing from this packet
     lost: std_ulogic;
 
@@ -52,9 +63,11 @@ begin
 
   shape: nsl_synthesis.assertion.synth_assert
     generic map(
-      message_c => "I2S carries two channels and no sideband",
-      condition_c => config_c.channel_count = 2
-      and config_c.sideband_bits = 0
+      message_c => "I2S carries two channels of full scale samples and no sideband",
+      condition_c => is_pcm(config_c)
+      and config_c.lanes = 2
+      and config_c.lane_user = 0
+      and is_full_scale(config_c.format)
       )
     port map(
       unused_i => '0'
@@ -68,7 +81,7 @@ begin
 
     if reset_n_i = '0' then
       r.valid <= '0';
-      r.gathering <= frame_zero_c;
+      r.gathering <= (others => '0');
       r.count <= 0;
       r.lost <= '0';
       r.out_m <= transfer_defaults(config_c);
@@ -77,7 +90,6 @@ begin
   end process;
 
   transition: process(r, valid_i, channel_i, data_i, out_i) is
-    variable whole: frame_t;
     variable closing: boolean;
   begin
     rin <= r;
@@ -91,13 +103,10 @@ begin
 
     if valid_i = '1' and r.valid = '0' then
       if channel_i = '0' then
-        rin.gathering(0).sample <= to_sample(data_i, config_c.coding);
+        rin.gathering <= data_i;
       else
         -- The frame is whole with this one
-        whole := r.gathering;
-        whole(1).sample := to_sample(data_i, config_c.coding);
-
-        closing := r.count = config_c.frames_per_packet-1;
+        closing := r.count = frames_per_packet_c-1;
 
         if is_valid(config_c, r.out_m)
           and not is_taken(config_c, r.out_m, out_i) then
@@ -108,9 +117,9 @@ begin
         else
           rin.out_m <= transfer(
             cfg => config_c,
-            frame => whole,
-            last => closing,
-            error => closing and r.lost = '1');
+            samples => q_vector'(sample(r.gathering), sample(data_i)),
+            user => framing(error => closing and r.lost = '1'),
+            last => closing);
 
           if closing then
             rin.count <= 0;

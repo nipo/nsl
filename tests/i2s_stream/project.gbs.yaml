@@ -8,6 +8,8 @@ root:
     - nsl_i2s.receiver
     - nsl_audio.pcm
     - nsl_audio.pcm_stream
+    - nsl_fixed_point.fixed_point
+    - nsl_fixed_point.stream
     - nsl_amba.axi4_stream
     - nsl_data.bytestream
     - nsl_data.text

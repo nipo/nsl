@@ -2,9 +2,9 @@ library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 
-library nsl_i2s, nsl_audio, nsl_amba, nsl_data, nsl_simulation;
-use nsl_audio.pcm.all;
-use nsl_audio.pcm_stream.all;
+library nsl_i2s, nsl_audio, nsl_amba, nsl_data, nsl_simulation, nsl_fixed_point;
+use nsl_fixed_point.fixed_point.all;
+use nsl_fixed_point.stream.all;
 use nsl_data.bytestream.all;
 use nsl_data.text.all;
 
@@ -15,18 +15,20 @@ use nsl_data.text.all;
 -- of it have to agree on is which word was which channel.  A stream
 -- going in has to come out as the same stream, frame for frame, with
 -- left still left.
+--
+-- Samples are narrower than the wire words, so they have to go out
+-- with their bits at the top of the word.
 entity tb is
 end entity;
 
 architecture arch of tb is
 
-  constant sample_bits_c: natural := 24;
+  constant wire_bits_c: natural := 24;
+  constant format_c: q_config_t := sq(0, -15);
   -- Short packets, so several go by without the test running long
   constant frames_per_packet_c: natural := 8;
 
-  constant cfg_c: config_t := nsl_i2s.stream.stream_config(
-    sample_bits => sample_bits_c,
-    frames_per_packet => frames_per_packet_c);
+  constant cfg_c: q_stream_config_t := nsl_i2s.stream.stream_config(format => format_c);
 
   signal clock_s, reset_n_s: std_ulogic;
   signal done_s: std_ulogic_vector(0 to 0);
@@ -37,11 +39,11 @@ architecture arch of tb is
   signal sck_s, ws_s, sd_s: std_ulogic;
 
   signal tx_ready_s, tx_channel_s: std_ulogic;
-  signal tx_data_s: unsigned(sample_bits_c-1 downto 0);
+  signal tx_data_s: unsigned(wire_bits_c-1 downto 0);
   signal underflow_s: std_ulogic;
 
   signal rx_valid_s, rx_channel_s: std_ulogic;
-  signal rx_data_s: unsigned(sample_bits_c-1 downto 0);
+  signal rx_data_s: unsigned(wire_bits_c-1 downto 0);
 
   signal out_m_s: nsl_amba.axi4_stream.master_t;
   signal out_s_s: nsl_amba.axi4_stream.slave_t;
@@ -58,15 +60,18 @@ architecture arch of tb is
 
   -- What a frame numbered n holds.  The channels differ, so one
   -- arriving as the other shows.
-  function frame_of(n: natural) return frame_t
+  function frame_of(n: natural) return q_vector
   is
-    variable ret: frame_t := frame_zero_c;
   begin
-    ret(0).sample := to_sample(to_unsigned(n mod 4096, sample_bits_c),
-                               CODING_SIGNED);
-    ret(1).sample := to_sample(to_unsigned((16#800# + n) mod 4096, sample_bits_c),
-                               CODING_SIGNED);
-    return ret;
+    return q_vector'(
+      from_suv(format_c, std_ulogic_vector(to_unsigned(n mod 4096, width(format_c)))),
+      from_suv(format_c, std_ulogic_vector(to_unsigned((16#800# + n) mod 4096, width(format_c)))));
+  end function;
+
+  function bits_of(v: q_t) return std_ulogic_vector
+  is
+  begin
+    return to_suv(format_c, v);
   end function;
 
 begin
@@ -135,7 +140,8 @@ begin
 
   gatherer: nsl_i2s.stream.i2s_stream_receiver
     generic map(
-      config_c => cfg_c
+      config_c => cfg_c,
+      frames_per_packet_c => frames_per_packet_c
       )
     port map(
       reset_n_i => reset_n_s,
@@ -176,6 +182,16 @@ begin
     end loop;
   end process;
 
+  wire: process(clock_s) is
+  begin
+    if rising_edge(clock_s) and rx_valid_s = '1' then
+      assert rx_data_s(wire_bits_c - width(format_c) - 1 downto 0) = 0
+        report "A sample is not at the top of its wire word: "
+        & to_hex_string(std_ulogic_vector(rx_data_s))
+        severity failure;
+    end if;
+  end process;
+
   watch: process(clock_s, reset_n_s) is
   begin
     if rising_edge(clock_s) then
@@ -191,7 +207,7 @@ begin
 
   -- And out again, which has to be the same stream
   sink: process is
-    variable f: frame_t;
+    variable f: q_vector(0 to 1);
     variable n: natural;
     variable beats: natural := 0;
   begin
@@ -206,22 +222,22 @@ begin
     end loop;
 
     wait until rising_edge(clock_s) and is_taken(cfg_c, out_m_s, out_s_s);
-    f := frame(cfg_c, out_m_s);
+    f := samples(cfg_c, out_m_s);
     -- Where the count had got to when reading started
-    n := to_integer(f(0).sample(11 downto 0));
+    n := to_integer(unsigned(bits_of(f(0))(11 downto 0)));
     armed_s <= true;
 
     loop
-      assert f(0).sample = frame_of(n)(0).sample
+      assert bits_of(f(0)) = bits_of(frame_of(n)(0))
         report "Frame " & to_string(n) & " came back with "
-        & to_hex_string(std_ulogic_vector(f(0).sample))
+        & to_hex_string(bits_of(f(0)))
         & " on the left, not "
-        & to_hex_string(std_ulogic_vector(frame_of(n)(0).sample))
+        & to_hex_string(bits_of(frame_of(n)(0)))
         severity failure;
-      assert f(1).sample = frame_of(n)(1).sample
+      assert bits_of(f(1)) = bits_of(frame_of(n)(1))
         report "Frame " & to_string(n)
         & " came back with the wrong thing on the right: "
-        & to_hex_string(std_ulogic_vector(f(1).sample))
+        & to_hex_string(bits_of(f(1)))
         severity failure;
 
       assert overflow_s = '0'
@@ -232,7 +248,7 @@ begin
       got_s <= got_s + 1;
 
       wait until rising_edge(clock_s) and is_taken(cfg_c, out_m_s, out_s_s);
-      f := frame(cfg_c, out_m_s);
+      f := samples(cfg_c, out_m_s);
     end loop;
   end process;
 
