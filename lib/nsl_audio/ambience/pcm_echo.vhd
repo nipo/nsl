@@ -2,17 +2,17 @@ library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 
-library nsl_amba, nsl_audio, nsl_math, nsl_synthesis;
-use nsl_audio.pcm.all;
+library nsl_amba, nsl_audio, nsl_synthesis, nsl_fixed_point;
+use nsl_fixed_point.fixed_point.all;
+use nsl_fixed_point.stream.all;
 use nsl_audio.pcm_stream.all;
-use nsl_math.fixed.all;
 
 entity pcm_echo is
   generic(
-    in_config_c : nsl_audio.pcm_stream.config_t;
-    out_config_c : nsl_audio.pcm_stream.config_t;
-    max_delay_l2_c : natural range 1 to 30 := 10;
-    guard_bits_c : natural := 4
+    in_config_c : nsl_fixed_point.stream.q_stream_config_t;
+    out_config_c : nsl_fixed_point.stream.q_stream_config_t;
+    gain_format_c : nsl_fixed_point.fixed_point.q_config_t;
+    max_delay_l2_c : natural range 1 to 30 := 10
     );
   port(
     reset_n_i : in std_ulogic;
@@ -25,29 +25,26 @@ entity pcm_echo is
     out_i : in nsl_amba.axi4_stream.slave_t;
 
     delay_i : in unsigned(max_delay_l2_c-1 downto 0);
-    dry_i : in nsl_math.fixed.ufixed;
-    wet_i : in nsl_math.fixed.ufixed;
-    feedback_i : in nsl_math.fixed.ufixed
+    dry_i : in nsl_fixed_point.fixed_point.q_t;
+    wet_i : in nsl_fixed_point.fixed_point.q_t;
+    feedback_i : in nsl_fixed_point.fixed_point.q_t
     );
 end entity;
 
 architecture beh of pcm_echo is
 
-  constant sample_bits_c : natural := in_config_c.sample_bits;
-  constant channels_c : natural := in_config_c.channel_count;
+  constant in_c : q_config_t := in_config_c.format;
+  constant channels_c : natural := in_config_c.lanes;
   constant delay_depth_c : natural := 2 ** max_delay_l2_c;
 
-  -- One extra integer bit accommodates the unity dry-plus-wet and
-  -- input-plus-feedback sums.  Fractional guard bits keep gain products
-  -- from being quantized before those sums.
-  subtype value_t is sfixed(sample_bits_c+1 downto -guard_bits_c);
-  subtype sample_word_t is signed(sample_bits_c-1 downto 0);
+  constant scaled_c : q_config_t := mul_config(in_c, gain_format_c);
+
+  subtype sample_word_t is std_ulogic_vector(width(in_c)-1 downto 0);
   type delay_frame_t is array (natural range 0 to channels_c-1)
     of sample_word_t;
   type delay_memory_t is array (natural range 0 to delay_depth_c-1)
     of delay_frame_t;
 
-  constant value_zero_c : value_t := (others => '0');
   constant delay_frame_zero_c : delay_frame_t := (others => (others => '0'));
 
   type state_t is (
@@ -62,10 +59,10 @@ architecture beh of pcm_echo is
   record
     state : state_t;
     taken : nsl_amba.axi4_stream.master_t;
-    made : frame_t;
+    made : q_vector(0 to channels_c-1);
     feedback_frame : delay_frame_t;
     delayed_frame : delay_frame_t;
-    channel : natural range 0 to max_channel_count_c-1;
+    channel : natural range 0 to channels_c-1;
     write_address : natural range 0 to delay_depth_c-1;
     clear_address : natural range 0 to delay_depth_c-1;
     delay : unsigned(max_delay_l2_c-1 downto 0);
@@ -90,13 +87,15 @@ begin
 
   shape_check: nsl_synthesis.assertion.synth_assert
     generic map(
-      message_c => "An echo keeps the PCM frame shape, signed sample coding, "
-      & "AXI sideband widths and packet markers unchanged",
+      message_c => "An echo keeps the channels, AXI sideband widths and "
+      & "packet markers unchanged",
       condition_c => max_delay_l2_c > 0
       and max_delay_l2_c < 31
-      and compatible(in_config_c, out_config_c)
-      and in_config_c.coding = CODING_SIGNED
-      and out_config_c.coding = CODING_SIGNED
+      and is_pcm(in_config_c) and is_pcm(out_config_c)
+      and out_config_c.lanes = channels_c
+      and out_config_c.lane_user = in_config_c.lane_user
+      and out_config_c.stream.id_width = in_config_c.stream.id_width
+      and out_config_c.stream.dest_width = in_config_c.stream.dest_width
       )
     port map(
       unused_i => '0'
@@ -130,7 +129,7 @@ begin
     if reset_n_i = '0' then
       r.state <= ST_CLEAR;
       r.taken <= transfer_defaults(in_config_c);
-      r.made <= frame_zero_c;
+      r.made <= (others => zero(out_config_c.format));
       r.feedback_frame <= delay_frame_zero_c;
       r.delayed_frame <= delay_frame_zero_c;
       r.channel <= 0;
@@ -141,36 +140,25 @@ begin
   end process;
 
   transition: process(r, in_i, out_i, delay_i, dry_i, wet_i, feedback_i) is
-    variable taken_frame : frame_t;
-    variable sample : value_t;
-    variable delayed : value_t;
-    variable dry_value : value_t;
-    variable wet_value : value_t;
-    variable feedback_value : value_t;
-    variable mix_sum : sfixed(value_t'left+1 downto value_t'right);
-    variable feedback_sum : sfixed(value_t'left+1 downto value_t'right);
+    variable sample : q_t;
+    variable delayed : q_t;
+    variable dry_value : q_t;
+    variable wet_value : q_t;
+    variable feedback_value : q_t;
   begin
     rin <= r;
 
-    taken_frame := frame(in_config_c, r.taken);
-
-    sample := resize(
-      to_sfixed(signed(taken_frame(r.channel).sample(sample_bits_c-1 downto 0))),
-      value_t'left, value_t'right);
+    sample := nsl_fixed_point.stream.sample(in_config_c, r.taken, r.channel);
 
     if r.delay = 0 then
-      delayed := value_zero_c;
+      delayed := zero(in_c);
     else
-      delayed := resize(to_sfixed(r.delayed_frame(r.channel)),
-                        value_t'left, value_t'right);
+      delayed := from_suv(in_c, r.delayed_frame(r.channel));
     end if;
 
-    dry_value := mul(sample, dry_i, value_t'left, value_t'right);
-    wet_value := mul(delayed, wet_i, value_t'left, value_t'right);
-    feedback_value := mul(delayed, feedback_i,
-                          value_t'left, value_t'right);
-    mix_sum := add_extend(dry_value, wet_value);
-    feedback_sum := add_extend(sample, feedback_value);
+    dry_value := mul(scaled_c, in_c, sample, gain_format_c, dry_i);
+    wet_value := mul(scaled_c, in_c, delayed, gain_format_c, wet_i);
+    feedback_value := mul(scaled_c, in_c, delayed, gain_format_c, feedback_i);
 
     -- A delay change is a discontinuity in the feedback state.  Do not
     -- accept or emit a beat in the cycle in which that discontinuity is
@@ -199,14 +187,10 @@ begin
           end if;
 
         when ST_MIX =>
-          rin.made(r.channel).sample <= to_sample(
-            unsigned(to_signed(resize_saturate(mix_sum,
-                                                sample_bits_c-1, 0))),
-            CODING_SIGNED);
-          rin.made(r.channel).sideband <= taken_frame(r.channel).sideband;
-          rin.feedback_frame(r.channel) <=
-            to_signed(resize_saturate(feedback_sum,
-                                      sample_bits_c-1, 0));
+          rin.made(r.channel) <= add(out_config_c.format,
+                                     scaled_c, dry_value, scaled_c, wet_value);
+          rin.feedback_frame(r.channel) <= to_suv(
+            in_c, add(in_c, in_c, sample, scaled_c, feedback_value));
 
           if r.channel = channels_c-1 then
             rin.state <= ST_WRITE;
@@ -233,22 +217,16 @@ begin
   in_o <= accept(in_config_c, r.state = ST_TAKE and delay_i = r.delay);
 
   moore: process(r, delay_i) is
-    variable output_m : nsl_amba.axi4_stream.master_t;
   begin
-    output_m := transfer(
+    out_o <= transfer(
       cfg => out_config_c,
-      frame => r.made,
-       valid => r.state = ST_PUT and delay_i = r.delay,
-       last => is_last(in_config_c, r.taken),
-       block_start => is_block(in_config_c, r.taken),
-       error => is_error(in_config_c, r.taken));
-
-    output_m.id := r.taken.id;
-    output_m.dest := r.taken.dest;
-    output_m.keep := r.taken.keep;
-    output_m.strobe := r.taken.strobe;
-
-    out_o <= output_m;
+      samples => r.made,
+      id => id(in_config_c, r.taken),
+      user => user(in_config_c, r.taken),
+      lane_users => lane_users(in_config_c, r.taken),
+      dest => dest(in_config_c, r.taken),
+      valid => r.state = ST_PUT and delay_i = r.delay,
+      last => is_last(in_config_c, r.taken));
   end process;
 
 end architecture;

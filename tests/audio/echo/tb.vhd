@@ -2,68 +2,75 @@ library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 
-library nsl_amba, nsl_audio, nsl_math, nsl_simulation;
-use nsl_audio.pcm.all;
+library nsl_amba, nsl_audio, nsl_simulation, nsl_fixed_point;
+use nsl_fixed_point.fixed_point.all;
+use nsl_fixed_point.stream.all;
 use nsl_audio.pcm_stream.all;
-use nsl_math.fixed.all;
 
 entity tb is
 end entity;
 
 architecture arch of tb is
 
-  constant cfg_c : config_t := config(
+  constant format_c : q_config_t := sq(0, -7, Q_ROUND_TRUNCATE, Q_OVERFLOW_SATURATE);
+  constant gain_format_c : q_config_t := uq(1, -8);
+
+  constant cfg_c : q_stream_config_t := config(
     channels => 2,
-    sample_bits => 8,
+    format => format_c,
     sideband_bits => 2,
-    frames_per_packet => 4,
     id => 2,
     dest => 2,
-    keep => true,
     ready => true);
 
-  constant zero_gain_c : ufixed(1 downto -8) := to_ufixed(0.0, 1, -8);
-  constant half_gain_c : ufixed(1 downto -8) := to_ufixed(0.5, 1, -8);
-  constant unity_gain_c : ufixed(1 downto -8) := to_ufixed(1.0, 1, -8);
+  constant zero_gain_c : q_t := to_q(gain_format_c, 0.0);
+  constant half_gain_c : q_t := to_q(gain_format_c, 0.5);
+  constant unity_gain_c : q_t := to_q(gain_format_c, 1.0);
+
+  -- Two channels of samples and their sideband
+  type frame_t is
+  record
+    samples : q_vector(0 to 1);
+    sideband : std_ulogic_vector(3 downto 0);
+  end record;
 
   signal clock_s, reset_n_s : std_ulogic;
   signal done_s : std_ulogic_vector(0 to 0);
   signal in_m_s, out_m_s : nsl_amba.axi4_stream.master_t;
   signal in_s_s, out_s_s : nsl_amba.axi4_stream.slave_t;
   signal delay_s : unsigned(1 downto 0);
-  signal dry_s, wet_s, feedback_s : ufixed(1 downto -8);
+  signal dry_s, wet_s, feedback_s : q_t;
 
-  function sample_of(value : integer) return sample_t
+  -- A sample of this many least significant bits
+  function sample_of(value : integer) return q_t
   is
   begin
-    return to_sample(unsigned(to_signed(value, 8)), CODING_SIGNED);
+    return from_suv(format_c, std_ulogic_vector(to_signed(value, 8)));
   end function;
 
   function frame_of(left, right : integer;
                     sidebands : std_ulogic_vector(1 downto 0)) return frame_t
   is
-    variable ret : frame_t := frame_zero_c;
   begin
-    ret(0).sample := sample_of(left);
-    ret(1).sample := sample_of(right);
-    ret(0).sideband(1 downto 0) := sidebands;
-    ret(1).sideband(1 downto 0) := not sidebands;
-    return ret;
+    return (samples => (sample_of(left), sample_of(right)),
+            sideband => (not sidebands) & sidebands);
   end function;
+
+  constant frame_zero_c : frame_t := frame_of(0, 0, "00");
 
   function number_of(value : frame_t; channel : natural) return integer
   is
   begin
-    return to_integer(signed(value(channel).sample(7 downto 0)));
+    return to_integer(signed(to_suv(format_c, value.samples(channel))));
   end function;
 
   procedure check_samples(constant got : frame_t;
                           constant expected : frame_t;
                           constant message : string) is
   begin
-    for channel in 0 to cfg_c.channel_count-1
+    for channel in 0 to 1
     loop
-      assert got(channel).sample = expected(channel).sample
+      assert number_of(got, channel) = number_of(expected, channel)
         report message & ": sample changed"
         severity failure;
     end loop;
@@ -73,13 +80,9 @@ architecture arch of tb is
                             constant expected : frame_t;
                             constant message : string) is
   begin
-    for channel in 0 to cfg_c.channel_count-1
-    loop
-      assert got(channel).sideband(1 downto 0)
-        = expected(channel).sideband(1 downto 0)
-        report message & ": sideband changed"
-        severity failure;
-    end loop;
+    assert got.sideband = expected.sideband
+      report message & ": sideband changed"
+      severity failure;
   end procedure;
 
   procedure check_metadata(
@@ -96,12 +99,9 @@ architecture arch of tb is
       and is_error(cfg_c, observed) = error
       report message & ": packet markers changed"
       severity failure;
-    assert observed.id(1 downto 0) = id
-      and observed.dest(1 downto 0) = dest
+    assert nsl_fixed_point.stream.id(cfg_c, observed) = id
+      and nsl_fixed_point.stream.dest(cfg_c, observed) = dest
       report message & ": ID or destination changed"
-      severity failure;
-    assert observed.keep(0) = '1' and observed.keep(1) = '1'
-      report message & ": TKEEP was not preserved"
       severity failure;
   end procedure;
 
@@ -116,8 +116,9 @@ architecture arch of tb is
     constant dest : std_ulogic_vector(1 downto 0)) is
   begin
     wait until falling_edge(clock_s);
-    m <= transfer(cfg_c, value, id => id, dest => dest,
-                  last => last, block_start => block_start, error => error);
+    m <= transfer(cfg_c, value.samples, id => id, dest => dest,
+                  user => framing(block_start, error),
+                  lane_users => value.sideband, last => last);
 
     loop
       wait until rising_edge(clock_s);
@@ -142,7 +143,7 @@ architecture arch of tb is
       exit when is_valid(cfg_c, m);
     end loop;
 
-    value := frame(cfg_c, m);
+    value := (samples => samples(cfg_c, m), sideband => lane_users(cfg_c, m));
     observed := m;
 
     wait until falling_edge(clock_s);
@@ -195,8 +196,8 @@ begin
     generic map(
       in_config_c => cfg_c,
       out_config_c => cfg_c,
-      max_delay_l2_c => 2,
-      guard_bits_c => 4)
+      gain_format_c => gain_format_c,
+      max_delay_l2_c => 2)
     port map(
       reset_n_i => reset_n_s,
       clock_i => clock_s,
@@ -229,7 +230,7 @@ begin
     done_s <= "0";
 
     wait until reset_n_s = '0';
-    in_m_s <= transfer(cfg_c, frame_a_c);
+    in_m_s <= transfer(cfg_c, frame_a_c.samples);
     wait until rising_edge(clock_s);
     assert not is_ready(cfg_c, in_s_s)
       and not is_valid(cfg_c, out_m_s)
