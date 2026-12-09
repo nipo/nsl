@@ -2,14 +2,15 @@ library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 
-library nsl_amba, nsl_audio, nsl_synthesis, work;
-use nsl_audio.pcm.all;
+library nsl_amba, nsl_audio, nsl_synthesis, nsl_fixed_point, work;
+use nsl_fixed_point.fixed_point.all;
+use nsl_fixed_point.stream.all;
 use nsl_audio.pcm_stream.all;
 
 entity pcm_channel_map is
   generic(
-    in_config_c : nsl_audio.pcm_stream.config_t;
-    out_config_c : nsl_audio.pcm_stream.config_t;
+    in_config_c : nsl_fixed_point.stream.q_stream_config_t;
+    out_config_c : nsl_fixed_point.stream.q_stream_config_t;
     map_c : work.routing.channel_map_t
     );
   port(
@@ -43,34 +44,37 @@ begin
   shape: nsl_synthesis.assertion.synth_assert
     generic map(
       message_c => "Channel map has one entry per output channel, "
-      & "streams carry the same sample and sideband widths, "
+      & "streams carry the same sample format and sideband widths, "
       & "and every entry names a channel the input carries",
-      condition_c => map_c'length = out_config_c.channel_count
-      and in_config_c.sample_bits = out_config_c.sample_bits
-      and in_config_c.sideband_bits = out_config_c.sideband_bits
-      and in_config_c.coding = out_config_c.coding
-      and map_fits(map_c, in_config_c.channel_count)
+      condition_c => is_pcm(in_config_c) and is_pcm(out_config_c)
+      and map_c'length = out_config_c.lanes
+      and same_format(in_config_c.format, out_config_c.format)
+      and in_config_c.lane_user = out_config_c.lane_user
+      and map_fits(map_c, in_config_c.lanes)
       )
     port map(
       unused_i => '0'
       );
 
   forward: process(in_i, out_i) is
-    variable taken, put: frame_t;
+    constant sb: natural := in_config_c.lane_user;
+    variable taken: q_vector(0 to in_config_c.lanes-1);
+    variable put: q_vector(0 to out_config_c.lanes-1);
+    variable sideband: std_ulogic_vector(out_config_c.lanes * sb - 1 downto 0);
   begin
-    taken := frame(in_config_c, in_i);
-    put := frame_zero_c;
+    taken := samples(in_config_c, in_i);
 
-    for c in 0 to out_config_c.channel_count-1
+    for c in put'range
     loop
       put(c) := taken(map_a(c));
+      sideband(c * sb + sb - 1 downto c * sb) := lane_user(in_config_c, in_i, map_a(c));
     end loop;
 
     out_o <= transfer(out_config_c, put,
+                      user => user(in_config_c, in_i),
+                      lane_users => sideband,
                       valid => is_valid(in_config_c, in_i),
-                      last => is_last(in_config_c, in_i),
-                      block_start => is_block(in_config_c, in_i),
-                      error => is_error(in_config_c, in_i));
+                      last => is_last(in_config_c, in_i));
   end process;
 
   in_o <= accept(in_config_c, is_ready(out_config_c, out_i));

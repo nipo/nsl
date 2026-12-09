@@ -2,7 +2,7 @@ library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 
-library nsl_amba, work;
+library nsl_amba, nsl_fixed_point, work;
 
 -- Moving channels about within a frame.
 --
@@ -35,8 +35,8 @@ package routing is
   -- audio rather than to its addressing.
   component pcm_channel_map is
     generic(
-      in_config_c : work.pcm_stream.config_t;
-      out_config_c : work.pcm_stream.config_t;
+      in_config_c : nsl_fixed_point.stream.q_stream_config_t;
+      out_config_c : nsl_fixed_point.stream.q_stream_config_t;
       map_c : channel_map_t
       );
     port(
