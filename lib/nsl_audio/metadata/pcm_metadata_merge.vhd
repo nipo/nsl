@@ -2,14 +2,16 @@ library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 
-library nsl_amba, nsl_synthesis, work;
+library nsl_amba, nsl_synthesis, nsl_fixed_point, work;
+use nsl_fixed_point.fixed_point.all;
+use nsl_fixed_point.stream.all;
 use work.pcm.all;
 use work.pcm_stream.all;
 
 entity pcm_metadata_merge is
   generic(
-    in_config_c : work.pcm_stream.config_t;
-    out_config_c : work.pcm_stream.config_t
+    in_config_c : nsl_fixed_point.stream.q_stream_config_t;
+    out_config_c : nsl_fixed_point.stream.q_stream_config_t
     );
   port(
     reset_n_i : in std_ulogic;
@@ -23,13 +25,13 @@ entity pcm_metadata_merge is
 
     block_valid_i : in std_ulogic := '0';
     block_ready_o : out std_ulogic;
-    v_i, u_i, c_i : in work.pcm.block_bits_vector(0 to out_config_c.channel_count-1)
+    v_i, u_i, c_i : in work.pcm.block_bits_vector(0 to out_config_c.lanes-1)
     );
 end entity;
 
 architecture beh of pcm_metadata_merge is
 
-  constant channel_count_c : natural := out_config_c.channel_count;
+  constant channel_count_c : natural := out_config_c.lanes;
   subtype acc_t is block_bits_vector(0 to channel_count_c-1);
 
   type regs_t is
@@ -50,11 +52,11 @@ begin
     generic map(
       message_c => "Merging takes a stream stating no sideband and gives one "
       & "stating V, U and C, with the samples unchanged",
-      condition_c => in_config_c.sideband_bits = 0
-      and out_config_c.sideband_bits = 3
-      and in_config_c.channel_count = out_config_c.channel_count
-      and in_config_c.sample_bits = out_config_c.sample_bits
-      and out_config_c.frames_per_packet = block_frame_count_c
+      condition_c => is_pcm(in_config_c) and is_pcm(out_config_c)
+      and in_config_c.lane_user = 0
+      and out_config_c.lane_user = 3
+      and in_config_c.lanes = out_config_c.lanes
+      and same_format(in_config_c.format, out_config_c.format)
       )
     port map(
       unused_i => '0'
@@ -78,23 +80,22 @@ begin
   -- packets are cut to is this block's doing, though: whatever the
   -- stream arriving was cut to, the bits going out need blocks.
   mealy: process(r, in_i, out_i) is
-    variable f: frame_t;
+    variable sideband: std_ulogic_vector(channel_count_c * 3 - 1 downto 0);
   begin
-    f := frame(in_config_c, in_i);
-
     for ch in 0 to channel_count_c-1
     loop
-      f(ch).sideband(work.metadata.sideband_v_c) := r.v(ch)(0);
-      f(ch).sideband(work.metadata.sideband_u_c) := r.u(ch)(0);
-      f(ch).sideband(work.metadata.sideband_c_c) := r.c(ch)(0);
+      sideband(ch * 3 + work.metadata.sideband_v_c) := r.v(ch)(0);
+      sideband(ch * 3 + work.metadata.sideband_u_c) := r.u(ch)(0);
+      sideband(ch * 3 + work.metadata.sideband_c_c) := r.c(ch)(0);
     end loop;
 
     out_o <= transfer(
       cfg => out_config_c,
-      frame => f,
+      samples => samples(in_config_c, in_i),
+      user => framing(block_start => r.count = 0),
+      lane_users => sideband,
       valid => is_valid(in_config_c, in_i),
-      last => r.count = block_frame_count_c-1,
-      block_start => r.count = 0);
+      last => r.count = block_frame_count_c-1);
   end process;
 
   in_o <= out_i;

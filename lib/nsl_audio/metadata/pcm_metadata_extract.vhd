@@ -2,14 +2,16 @@ library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 
-library nsl_amba, nsl_synthesis, work;
+library nsl_amba, nsl_synthesis, nsl_fixed_point, work;
+use nsl_fixed_point.fixed_point.all;
+use nsl_fixed_point.stream.all;
 use work.pcm.all;
 use work.pcm_stream.all;
 
 entity pcm_metadata_extract is
   generic(
-    in_config_c : work.pcm_stream.config_t;
-    out_config_c : work.pcm_stream.config_t
+    in_config_c : nsl_fixed_point.stream.q_stream_config_t;
+    out_config_c : nsl_fixed_point.stream.q_stream_config_t
     );
   port(
     reset_n_i : in std_ulogic;
@@ -22,13 +24,13 @@ entity pcm_metadata_extract is
     out_i : in nsl_amba.axi4_stream.slave_t;
 
     block_valid_o : out std_ulogic;
-    v_o, u_o, c_o : out work.pcm.block_bits_vector(0 to in_config_c.channel_count-1)
+    v_o, u_o, c_o : out work.pcm.block_bits_vector(0 to in_config_c.lanes-1)
     );
 end entity;
 
 architecture beh of pcm_metadata_extract is
 
-  constant channel_count_c : natural := in_config_c.channel_count;
+  constant channel_count_c : natural := in_config_c.lanes;
   subtype acc_t is block_bits_vector(0 to channel_count_c-1);
 
   type regs_t is
@@ -54,11 +56,11 @@ begin
     generic map(
       message_c => "Extracting takes a stream stating V, U and C and gives "
       & "one stating none, with the samples unchanged",
-      condition_c => in_config_c.sideband_bits = 3
-      and out_config_c.sideband_bits = 0
-      and in_config_c.channel_count = out_config_c.channel_count
-      and in_config_c.sample_bits = out_config_c.sample_bits
-      and in_config_c.frames_per_packet = block_frame_count_c
+      condition_c => is_pcm(in_config_c) and is_pcm(out_config_c)
+      and in_config_c.lane_user = 3
+      and out_config_c.lane_user = 0
+      and in_config_c.lanes = out_config_c.lanes
+      and same_format(in_config_c.format, out_config_c.format)
       )
     port map(
       unused_i => '0'
@@ -68,11 +70,10 @@ begin
   -- there is nothing to hold and nothing to wait for.
   out_o <= transfer(
     cfg => out_config_c,
-    frame => frame(in_config_c, in_i),
+    samples => samples(in_config_c, in_i),
+    user => user(in_config_c, in_i),
     valid => is_valid(in_config_c, in_i),
-    last => is_last(in_config_c, in_i),
-    block_start => is_block(in_config_c, in_i),
-    error => is_error(in_config_c, in_i));
+    last => is_last(in_config_c, in_i));
 
   in_o <= out_i;
 
@@ -92,25 +93,22 @@ begin
   end process;
 
   transition: process(r, in_i, out_i) is
-    variable f: frame_t;
     variable whole: boolean;
   begin
     rin <= r;
     rin.valid <= '0';
 
     if is_taken(in_config_c, in_i, out_i) then
-      f := frame(in_config_c, in_i);
-
       -- Bits arrive oldest first, so shifting them in from the end
       -- leaves the first one where a reader looks for it
       for ch in 0 to channel_count_c-1
       loop
         rin.v_acc(ch) <= r.v_acc(ch)(1 to block_frame_count_c-1)
-                         & f(ch).sideband(work.metadata.sideband_v_c);
+                         & lane_user(in_config_c, in_i, ch)(work.metadata.sideband_v_c);
         rin.u_acc(ch) <= r.u_acc(ch)(1 to block_frame_count_c-1)
-                         & f(ch).sideband(work.metadata.sideband_u_c);
+                         & lane_user(in_config_c, in_i, ch)(work.metadata.sideband_u_c);
         rin.c_acc(ch) <= r.c_acc(ch)(1 to block_frame_count_c-1)
-                         & f(ch).sideband(work.metadata.sideband_c_c);
+                         & lane_user(in_config_c, in_i, ch)(work.metadata.sideband_c_c);
       end loop;
 
       if is_last(in_config_c, in_i) then
@@ -124,11 +122,11 @@ begin
           for ch in 0 to channel_count_c-1
           loop
             rin.v(ch) <= r.v_acc(ch)(1 to block_frame_count_c-1)
-                         & f(ch).sideband(work.metadata.sideband_v_c);
+                         & lane_user(in_config_c, in_i, ch)(work.metadata.sideband_v_c);
             rin.u(ch) <= r.u_acc(ch)(1 to block_frame_count_c-1)
-                         & f(ch).sideband(work.metadata.sideband_u_c);
+                         & lane_user(in_config_c, in_i, ch)(work.metadata.sideband_u_c);
             rin.c(ch) <= r.c_acc(ch)(1 to block_frame_count_c-1)
-                         & f(ch).sideband(work.metadata.sideband_c_c);
+                         & lane_user(in_config_c, in_i, ch)(work.metadata.sideband_c_c);
           end loop;
           rin.valid <= '1';
         end if;

@@ -2,7 +2,9 @@ library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 
-library nsl_audio, nsl_amba, nsl_data, nsl_simulation;
+library nsl_audio, nsl_amba, nsl_data, nsl_simulation, nsl_fixed_point;
+use nsl_fixed_point.fixed_point.all;
+use nsl_fixed_point.stream.all;
 use nsl_audio.pcm.all;
 use nsl_audio.pcm_stream.all;
 use nsl_audio.metadata.all;
@@ -20,8 +22,9 @@ end entity;
 
 architecture arch of tb is
 
-  constant framed_c: config_t := framed_config;
-  constant plain_c: config_t := plain_config;
+  constant format_c: q_config_t := sq(0, -23);
+  constant framed_c: q_stream_config_t := framed_config(format => format_c);
+  constant plain_c: q_stream_config_t := plain_config(format => format_c);
 
   signal clock_s, reset_n_s: std_ulogic;
   signal done_s: std_ulogic_vector(0 to 0);
@@ -79,22 +82,38 @@ architecture arch of tb is
     return ret;
   end function;
 
-  function pat_frame(cfg: config_t; idx: natural) return frame_t is
-    variable ret: frame_t := frame_zero_c;
+  function pat_samples(idx: natural) return q_vector is
+    variable ret: q_vector(0 to 1);
+  begin
+    for ch in ret'range
+    loop
+      ret(ch) := from_suv(format_c, std_ulogic_vector(
+        to_unsigned((idx * 4 + ch * 1000) mod 65536, 24)));
+    end loop;
+    return ret;
+  end function;
+
+  function pat_sideband(idx: natural) return std_ulogic_vector is
+    variable ret: std_ulogic_vector(5 downto 0);
   begin
     for ch in 0 to 1
     loop
-      ret(ch).sample := to_sample(
-        to_unsigned((idx * 4 + ch * 1000) mod 65536, cfg.sample_bits),
-        cfg.coding);
-
-      if cfg.sideband_bits /= 0 then
-        ret(ch).sideband(sideband_v_c) := pat_v(ch, idx);
-        ret(ch).sideband(sideband_u_c) := pat_u(ch, idx);
-        ret(ch).sideband(sideband_c_c) := pat_c(ch, idx);
-      end if;
+      ret(ch * 3 + sideband_v_c) := pat_v(ch, idx);
+      ret(ch * 3 + sideband_u_c) := pat_u(ch, idx);
+      ret(ch * 3 + sideband_c_c) := pat_c(ch, idx);
     end loop;
     return ret;
+  end function;
+
+  -- Frame a pattern sample was made for
+  function pat_index(v: q_t) return natural is
+  begin
+    return to_integer(unsigned(to_suv(format_c, v))) / 4;
+  end function;
+
+  function same(a, b: q_t) return boolean is
+  begin
+    return to_suv(format_c, a) = to_suv(format_c, b);
   end function;
 
   signal ex_done_s, mg_done_s: boolean := false;
@@ -173,9 +192,10 @@ begin
     loop
       for i in 0 to block_frame_count_c-1
       loop
-        ex_in_m_s <= transfer(framed_c, pat_frame(framed_c, i),
-                              last => i = block_frame_count_c-1,
-                              block_start => i = 0);
+        ex_in_m_s <= transfer(framed_c, pat_samples(i),
+                              user => framing(block_start => i = 0),
+                              lane_users => pat_sideband(i),
+                              last => i = block_frame_count_c-1);
 
         loop
           wait until rising_edge(clock_s);
@@ -190,7 +210,7 @@ begin
 
   -- Samples out unchanged, bits out whole
   ex_check: process is
-    variable f: frame_t;
+    variable f: q_vector(0 to 1);
     variable i: natural;
     variable blocks: natural := 0;
   begin
@@ -198,12 +218,12 @@ begin
     -- where it was assumed to be
     wait until rising_edge(clock_s)
       and is_taken(plain_c, ex_out_m_s, ex_out_s_s);
-    f := frame(plain_c, ex_out_m_s);
-    i := to_integer(f(0).sample(23 downto 0)) / 4;
+    f := samples(plain_c, ex_out_m_s);
+    i := pat_index(f(0));
 
     loop
-      assert f(0).sample = pat_frame(plain_c, i)(0).sample
-        and f(1).sample = pat_frame(plain_c, i)(1).sample
+      assert same(f(0), pat_samples(i)(0))
+        and same(f(1), pat_samples(i)(1))
         report "Frame " & to_string(i)
         & " came out of the extractor with its samples changed"
         severity failure;
@@ -220,7 +240,7 @@ begin
 
       wait until rising_edge(clock_s)
         and is_taken(plain_c, ex_out_m_s, ex_out_s_s);
-      f := frame(plain_c, ex_out_m_s);
+      f := samples(plain_c, ex_out_m_s);
     end loop;
   end process;
 
@@ -265,7 +285,7 @@ begin
 
     for i in 0 to 6 * block_frame_count_c - 1
     loop
-      mg_in_m_s <= transfer(plain_c, pat_frame(plain_c, i mod block_frame_count_c));
+      mg_in_m_s <= transfer(plain_c, pat_samples(i mod block_frame_count_c));
 
       loop
         wait until rising_edge(clock_s);
@@ -283,7 +303,7 @@ begin
   -- has no packets of its own, so where the merger puts its boundaries
   -- is its business and is checked as such.
   mg_check: process is
-    variable f: frame_t;
+    variable f: q_vector(0 to 1);
     variable idx: natural;
     variable pos: natural;
     variable packets: natural := 0;
@@ -300,22 +320,22 @@ begin
       end loop;
     end loop;
 
-    f := frame(framed_c, mg_out_m_s);
+    f := samples(framed_c, mg_out_m_s);
     -- Where the samples had got to, which is not where the packets are
-    idx := to_integer(f(0).sample(23 downto 0)) / 4;
+    idx := pat_index(f(0));
     pos := 0;
 
     loop
       for ch in 0 to 1
       loop
-        assert f(ch).sample = pat_frame(framed_c, idx)(ch).sample
+        assert same(f(ch), pat_samples(idx)(ch))
           report "Frame at " & to_string(pos) & " of a packet came through "
           & "the merger with channel " & to_string(ch) & " changed"
           severity failure;
 
-        assert f(ch).sideband(sideband_v_c) = pat_v(ch, pos)
-          and f(ch).sideband(sideband_u_c) = pat_u(ch, pos)
-          and f(ch).sideband(sideband_c_c) = pat_c(ch, pos)
+        assert lane_user(framed_c, mg_out_m_s, ch)(sideband_v_c) = pat_v(ch, pos)
+          and lane_user(framed_c, mg_out_m_s, ch)(sideband_u_c) = pat_u(ch, pos)
+          and lane_user(framed_c, mg_out_m_s, ch)(sideband_c_c) = pat_c(ch, pos)
           report "Frame " & to_string(pos) & " of a packet carries channel "
           & to_string(ch) & "'s bits from somewhere else in the block"
           severity failure;
@@ -342,7 +362,7 @@ begin
 
       wait until rising_edge(clock_s)
         and is_taken(framed_c, mg_out_m_s, mg_out_s_s);
-      f := frame(framed_c, mg_out_m_s);
+      f := samples(framed_c, mg_out_m_s);
     end loop;
   end process;
 

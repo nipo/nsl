@@ -2,7 +2,7 @@ library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 
-library nsl_amba, work;
+library nsl_amba, nsl_fixed_point, work;
 
 -- Takes the bits that ride beside samples off a stream, and puts them
 -- back.
@@ -54,6 +54,18 @@ package metadata is
     frames_per_packet: natural := work.pcm.block_frame_count_c;
     ready: boolean := true) return work.pcm_stream.config_t;
 
+  -- Samples with the bits beside them
+  function framed_config(
+    channels: positive := 2;
+    format: nsl_fixed_point.fixed_point.q_config_t;
+    ready: boolean := true) return nsl_fixed_point.stream.q_stream_config_t;
+
+  -- The same samples, with nothing beside them
+  function plain_config(
+    channels: positive := 2;
+    format: nsl_fixed_point.fixed_point.q_config_t;
+    ready: boolean := true) return nsl_fixed_point.stream.q_stream_config_t;
+
   -- Which sideband bit is which, in the order IEC 60958 sends them
   constant sideband_v_c: natural := 0;
   constant sideband_u_c: natural := 1;
@@ -75,8 +87,8 @@ package metadata is
   -- line up with anything.
   component pcm_metadata_extract is
     generic(
-      in_config_c : work.pcm_stream.config_t;
-      out_config_c : work.pcm_stream.config_t
+      in_config_c : nsl_fixed_point.stream.q_stream_config_t;
+      out_config_c : nsl_fixed_point.stream.q_stream_config_t
       );
     port(
       reset_n_i : in std_ulogic;
@@ -89,7 +101,7 @@ package metadata is
       out_i : in nsl_amba.axi4_stream.slave_t;
 
       block_valid_o : out std_ulogic;
-      v_o, u_o, c_o : out work.pcm.block_bits_vector(0 to in_config_c.channel_count-1)
+      v_o, u_o, c_o : out work.pcm.block_bits_vector(0 to in_config_c.lanes-1)
       );
   end component;
 
@@ -102,8 +114,8 @@ package metadata is
   -- was cut to, since that is what the bits need.
   component pcm_metadata_merge is
     generic(
-      in_config_c : work.pcm_stream.config_t;
-      out_config_c : work.pcm_stream.config_t
+      in_config_c : nsl_fixed_point.stream.q_stream_config_t;
+      out_config_c : nsl_fixed_point.stream.q_stream_config_t
       );
     port(
       reset_n_i : in std_ulogic;
@@ -117,7 +129,7 @@ package metadata is
 
       block_valid_i : in std_ulogic := '0';
       block_ready_o : out std_ulogic;
-      v_i, u_i, c_i : in work.pcm.block_bits_vector(0 to out_config_c.channel_count-1)
+      v_i, u_i, c_i : in work.pcm.block_bits_vector(0 to out_config_c.lanes-1)
       );
   end component;
 
@@ -153,6 +165,31 @@ package body metadata is
       sideband_bits => 0,
       coding => work.pcm.CODING_SIGNED,
       frames_per_packet => frames_per_packet,
+      ready => ready);
+  end function;
+
+  function framed_config(
+    channels: positive := 2;
+    format: nsl_fixed_point.fixed_point.q_config_t;
+    ready: boolean := true) return nsl_fixed_point.stream.q_stream_config_t
+  is
+  begin
+    return work.pcm_stream.config(
+      channels => channels,
+      format => format,
+      sideband_bits => 3,
+      ready => ready);
+  end function;
+
+  function plain_config(
+    channels: positive := 2;
+    format: nsl_fixed_point.fixed_point.q_config_t;
+    ready: boolean := true) return nsl_fixed_point.stream.q_stream_config_t
+  is
+  begin
+    return work.pcm_stream.config(
+      channels => channels,
+      format => format,
       ready => ready);
   end function;
 
