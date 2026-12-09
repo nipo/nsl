@@ -19,7 +19,7 @@ architecture arch of tb is
 
   constant format_c : q_config_t := sq(11, -4);
   constant cfg_c : q_stream_config_t := q_stream_config(
-    format => format_c, lanes => 3, user => 5, id => 2, dest => 3, last => true);
+    format => format_c, lanes => 3, user => 5, lane_user => 4, id => 2, dest => 3, last => true);
 
 begin
 
@@ -55,7 +55,7 @@ begin
         format => format_c, lanes => 2, serial => q_serial(bytes => 4, alignment => Q_ALIGN_LEFT, endian => ENDIAN_BIG));
     begin
       check("data width", cfg_c.stream.data_width = 6);
-      check("user width", cfg_c.stream.user_width = 5);
+      check("user width", cfg_c.stream.user_width = 5 + 3 * 4);
       check("id width", cfg_c.stream.id_width = 2);
       check("dest width", cfg_c.stream.dest_width = 3);
       check("has last", cfg_c.stream.has_last);
@@ -64,12 +64,17 @@ begin
       check("container data width", left_c.stream.data_width = 8);
 
       check("compatible self", compatible(cfg_c, cfg_c));
-      check("compatible ignores sideband",
-            compatible(cfg_c, q_stream_config(format => format_c, lanes => 3)));
+      check("compatible ignores beat sideband",
+            compatible(cfg_c, q_stream_config(format => format_c, lanes => 3, lane_user => 4)));
+      check("incompatible lane sideband",
+            not compatible(cfg_c, q_stream_config(format => format_c, lanes => 3, user => 5)));
+      check("incompatible coding",
+            not compatible(cfg_c, q_stream_config(format => format_c, lanes => 3, lane_user => 4,
+                                                  serial => q_serial(coding => Q_CODING_OFFSET_BINARY))));
       check("compatible explicit size",
-            compatible(cfg_c, q_stream_config(format => format_c, lanes => 3, serial => q_serial(bytes => 2))));
+            compatible(cfg_c, q_stream_config(format => format_c, lanes => 3, lane_user => 4, serial => q_serial(bytes => 2))));
       check("compatible ignores padding",
-            compatible(cfg_c, q_stream_config(format => format_c, lanes => 3, serial => q_serial(padding => Q_PAD_ZERO))));
+            compatible(cfg_c, q_stream_config(format => format_c, lanes => 3, lane_user => 4, serial => q_serial(padding => Q_PAD_ZERO))));
       check("incompatible lanes",
             not compatible(cfg_c, q_stream_config(format => format_c, lanes => 2)));
       check("incompatible format",
@@ -84,12 +89,22 @@ begin
       variable m : master_t;
       variable got : q_vector(0 to 2);
     begin
-      m := transfer(cfg_c, values_c, id => "10", user => "10110", dest => "011", last => true);
+      m := transfer(cfg_c, values_c, id => "10", user => "10110",
+                    lane_users => "0011" & "1010" & "0110", dest => "011", last => true);
 
       check("valid", is_valid(cfg_c, m));
       check("last", is_last(cfg_c, m));
       check("id", id(cfg_c, m) = "10");
       check("user", user(cfg_c, m) = "10110");
+      check("lane users", lane_users(cfg_c, m) = "0011" & "1010" & "0110");
+      check("lane user 0", lane_user(cfg_c, m, 0) = "0110");
+      check("lane user 1", lane_user(cfg_c, m, 1) = "1010");
+      check("lane user 2", lane_user(cfg_c, m, 2) = "0011");
+      check("lane user range", lane_user(cfg_c, m, 2)(0) = '1' and lane_user(cfg_c, m, 2)(3) = '0');
+      check("lane users range", lane_users(cfg_c, m)(0) = '0' and lane_users(cfg_c, m)(11) = '0'
+            and lane_users(cfg_c, m)(8) = '1');
+      check("tuser layout", nsl_amba.axi4_stream.user(as_stream_config(cfg_c), m)
+            = "0011" & "1010" & "0110" & "10110");
       check("dest", dest(cfg_c, m) = "011");
       -- -1.0 is fff0, 2.5 is 0028, -128.0 is f800 in sq(11,-4)
       check_bytes("layout", nsl_amba.axi4_stream.bytes(as_stream_config(cfg_c), m),
@@ -101,6 +116,13 @@ begin
         check_q("samples", format_c, got(i), values_c(i));
         check_q("sample", format_c, sample(cfg_c, m, i), values_c(i));
       end loop;
+
+      m := transfer(cfg_c, values_c, lane_users => "1111" & "0000" & "1001");
+      check("beat sideband left out", user(cfg_c, m) = "00000");
+      check("lane sideband alone", lane_user(cfg_c, m, 0) = "1001");
+      m := transfer(cfg_c, values_c, user => "01101");
+      check("lane sideband left out", lane_users(cfg_c, m) = "000000000000");
+      check("beat sideband alone", user(cfg_c, m) = "01101");
 
       m := transfer(cfg_c, values_c, valid => false);
       check("not valid", not is_valid(cfg_c, m));
@@ -127,6 +149,9 @@ begin
                   from_hex("000000c0"));
       check_q("single lane sample", c, sample(s, m), v);
       check_q("single lane samples", c, samples(s, m)(0), v);
+
+      m := transfer(q_stream_config(format => c, lane_user => 3), v, lane_users => "101");
+      check("single lane sideband", lane_user(q_stream_config(format => c, lane_user => 3), m, 0) = "101");
     end procedure;
 
   begin
