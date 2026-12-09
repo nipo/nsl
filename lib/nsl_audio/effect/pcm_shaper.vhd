@@ -2,16 +2,17 @@ library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 
-library nsl_amba, nsl_audio, nsl_logic, nsl_memory, nsl_synthesis, work;
+library nsl_amba, nsl_audio, nsl_logic, nsl_memory, nsl_synthesis, nsl_fixed_point, work;
 use nsl_logic.bool.all;
-use nsl_audio.pcm.all;
+use nsl_fixed_point.fixed_point.all;
+use nsl_fixed_point.stream.all;
 use nsl_audio.pcm_stream.all;
 use work.effect.all;
 
 entity pcm_shaper is
   generic(
-    in_config_c : nsl_audio.pcm_stream.config_t;
-    out_config_c : nsl_audio.pcm_stream.config_t;
+    in_config_c : nsl_fixed_point.stream.q_stream_config_t;
+    out_config_c : nsl_fixed_point.stream.q_stream_config_t;
     shape_c : shape_t := SHAPE_TANH;
     knee_c : real := 0.5;
     domain_l2_c : natural := 2;
@@ -31,9 +32,14 @@ end entity;
 
 architecture beh of pcm_shaper is
 
-  constant in_bits_c: natural := in_config_c.sample_bits;
-  constant out_bits_c: natural := out_config_c.sample_bits;
-  constant channels_c: natural := in_config_c.channel_count;
+  constant out_bits_c: natural := width(out_config_c.format);
+  constant channels_c: natural := in_config_c.lanes;
+
+  -- An incoming sample at the outgoing least significant bit, with
+  -- one bit above the table's domain to tell what is past it
+  constant int_c: q_config_t := sq(domain_l2_c + 1, out_config_c.format.lsb,
+                                   out_config_c.format.round, Q_OVERFLOW_SATURATE);
+  constant in_bits_c: natural := width(int_c);
 
   -- A magnitude the table has something to say about: full scale of
   -- the outgoing stream, domain_l2_c times over.
@@ -64,10 +70,12 @@ architecture beh of pcm_shaper is
   type regs_t is
   record
     state: state_t;
-    taken: frame_t;
-    made: frame_t;
-    channel: natural range 0 to max_channel_count_c-1;
-    last, block_start, error: std_ulogic;
+    taken: q_vector(0 to channels_c-1);
+    made: q_vector(0 to channels_c-1);
+    channel: natural range 0 to channels_c-1;
+    framing: std_ulogic_vector(in_config_c.user-1 downto 0);
+    sideband: std_ulogic_vector(channels_c * in_config_c.lane_user - 1 downto 0);
+    last: std_ulogic;
 
     magnitude: unsigned(in_bits_c-1 downto 0);
     negative: std_ulogic;
@@ -91,13 +99,11 @@ begin
   shape_check: nsl_synthesis.assertion.synth_assert
     generic map(
       message_c => "A saturator carries the channels and sideband it was "
-      & "given, works on signed samples, and needs an incoming stream "
-      & "wider than the outgoing one by the headroom its table covers",
-      condition_c => in_config_c.channel_count = out_config_c.channel_count
-      and in_config_c.sideband_bits = out_config_c.sideband_bits
-      and in_config_c.coding = CODING_SIGNED
-      and out_config_c.coding = CODING_SIGNED
-      and in_bits_c > magnitude_bits_c
+      & "given, and gives full scale samples",
+      condition_c => is_pcm(in_config_c) and is_pcm(out_config_c)
+      and in_config_c.lanes = out_config_c.lanes
+      and in_config_c.lane_user = out_config_c.lane_user
+      and nsl_audio.pcm.is_full_scale(out_config_c.format)
       )
     port map(
       unused_i => '0'
@@ -126,12 +132,12 @@ begin
 
     if reset_n_i = '0' then
       r.state <= ST_TAKE;
-      r.taken <= frame_zero_c;
-      r.made <= frame_zero_c;
+      r.taken <= (others => zero(in_config_c.format));
+      r.made <= (others => zero(out_config_c.format));
       r.channel <= 0;
+      r.framing <= (others => '0');
+      r.sideband <= (others => '0');
       r.last <= '0';
-      r.block_start <= '0';
-      r.error <= '0';
       r.magnitude <= (others => '0');
       r.negative <= '0';
       r.beyond <= '0';
@@ -152,12 +158,13 @@ begin
   begin
     rin <= r;
 
-    sample := resize(signed(r.taken(r.channel).sample(in_bits_c-1 downto 0)),
+    sample := resize(signed(to_suv(int_c, resize(int_c, in_config_c.format,
+                                                 r.taken(r.channel)))),
                      in_bits_c+1);
     if sample < 0 then
-      magnitude := unsigned(resize(-sample, in_bits_c));
+      magnitude := resize(unsigned(-sample), in_bits_c);
     else
-      magnitude := unsigned(resize(sample, in_bits_c));
+      magnitude := resize(unsigned(sample), in_bits_c);
     end if;
 
     -- The point the table gave and the way it was going from there,
@@ -176,10 +183,10 @@ begin
     case r.state is
       when ST_TAKE =>
         if is_valid(in_config_c, in_i) then
-          rin.taken <= frame(in_config_c, in_i);
+          rin.taken <= samples(in_config_c, in_i);
+          rin.framing <= user(in_config_c, in_i);
+          rin.sideband <= lane_users(in_config_c, in_i);
           rin.last <= to_logic(is_last(in_config_c, in_i));
-          rin.block_start <= to_logic(is_block(in_config_c, in_i));
-          rin.error <= to_logic(is_error(in_config_c, in_i));
           rin.channel <= 0;
           rin.state <= ST_MAGNITUDE;
         end if;
@@ -209,9 +216,8 @@ begin
         rin.state <= ST_SIGN;
 
       when ST_SIGN =>
-        rin.made(r.channel).sideband <= r.taken(r.channel).sideband;
-        rin.made(r.channel).sample
-          <= to_sample(unsigned(signed_value), CODING_SIGNED);
+        rin.made(r.channel) <= from_suv(out_config_c.format,
+                                        std_ulogic_vector(signed_value));
 
         if r.channel = channels_c-1 then
           rin.state <= ST_PUT;
@@ -231,10 +237,10 @@ begin
   begin
     in_o <= accept(in_config_c, r.state = ST_TAKE);
     out_o <= transfer(out_config_c, r.made,
+                      user => r.framing,
+                      lane_users => r.sideband,
                       valid => r.state = ST_PUT,
-                      last => r.last = '1',
-                      block_start => r.block_start = '1',
-                      error => r.error = '1');
+                      last => r.last = '1');
 
     rom_read_s <= to_logic(r.state = ST_FETCH);
     rom_address_s <= r.magnitude(magnitude_bits_c-1 downto frac_bits_c);

@@ -2,14 +2,13 @@ library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 
-library nsl_amba, nsl_audio, nsl_data, nsl_math, nsl_simulation;
+library nsl_amba, nsl_audio, nsl_data, nsl_simulation, nsl_fixed_point;
 use nsl_data.bytestream.all;
 use nsl_data.endian.all;
-use nsl_audio.pcm.all;
-use nsl_audio.pcm_stream.all;
+use nsl_fixed_point.fixed_point.all;
+use nsl_fixed_point.stream.all;
 use nsl_audio.effect.all;
 use nsl_data.text.all;
-use nsl_math.fixed.all;
 
 -- Puts audio through an amplifier, a saturator and a tone control.
 --
@@ -29,13 +28,24 @@ architecture arch of tb is
 
   constant sample_bits_c: natural := 24;
   constant headroom_bits_c: natural := 8;
-  constant wide_bits_c: natural := sample_bits_c + headroom_bits_c;
   constant rate_c: natural := 48000;
 
-  constant narrow_c: config_t := nsl_audio.metadata.plain_config(
-    channels => 2, sample_bits => sample_bits_c);
-  constant wide_c: config_t := nsl_audio.metadata.plain_config(
-    channels => 2, sample_bits => wide_bits_c);
+  -- Same least significant bit, so samples are counted in it below
+  constant narrow_format_c: q_config_t
+    := sq(0, 1 - sample_bits_c, Q_ROUND_TRUNCATE, Q_OVERFLOW_SATURATE);
+  constant wide_format_c: q_config_t
+    := sq(headroom_bits_c, 1 - sample_bits_c, Q_ROUND_TRUNCATE, Q_OVERFLOW_SATURATE);
+  constant gain_format_c: q_config_t := uq(7, -8);
+  constant blend_format_c: q_config_t := uq(0, -8);
+
+  constant narrow_c: q_stream_config_t := nsl_audio.metadata.framed_config(
+    channels => 2, format => narrow_format_c);
+  constant wide_c: q_stream_config_t := nsl_audio.metadata.framed_config(
+    channels => 2, format => wide_format_c);
+
+  -- Sideband and framing every beat goes in with, and has to come out
+  -- with
+  constant sideband_c: std_ulogic_vector(5 downto 0) := "101" & "011";
 
   constant full_scale_c: integer := 2 ** (sample_bits_c-1) - 1;
 
@@ -65,7 +75,7 @@ architecture arch of tb is
 
   signal amp_in_m_s, amp_out_m_s: nsl_amba.axi4_stream.master_t;
   signal amp_in_s_s, amp_out_s_s: nsl_amba.axi4_stream.slave_t;
-  signal gain_s: ufixed(7 downto -8);
+  signal gain_s: q_t;
 
   signal rail_in_m_s, rail_out_m_s: nsl_amba.axi4_stream.master_t;
   signal rail_in_s_s, rail_out_s_s: nsl_amba.axi4_stream.slave_t;
@@ -75,30 +85,27 @@ architecture arch of tb is
 
   signal tone_in_m_s, tone_out_m_s: nsl_amba.axi4_stream.master_t;
   signal tone_in_s_s, tone_out_s_s: nsl_amba.axi4_stream.slave_t;
-  signal blend_s: ufixed(0 downto -8);
+  signal blend_s: q_t;
 
-  -- A sample holding this number, at this width
-  function sample_of(v: integer; bits: natural) return sample_t
+  -- A sample of this many least significant bits
+  function sample_of(v: integer; c: q_config_t) return q_t
   is
   begin
-    return to_sample(unsigned(to_signed(v, bits)), CODING_SIGNED);
+    return from_suv(c, std_ulogic_vector(to_signed(v, width(c))));
   end function;
 
   -- A frame of two channels holding these two numbers
-  function frame_of(a, b: integer; bits: natural) return frame_t
+  function frame_of(a, b: integer; c: q_config_t) return q_vector
   is
-    variable ret: frame_t := frame_zero_c;
   begin
-    ret(0).sample := sample_of(a, bits);
-    ret(1).sample := sample_of(b, bits);
-    return ret;
+    return q_vector'(sample_of(a, c), sample_of(b, c));
   end function;
 
-  -- The number a channel of a frame holds
-  function number_of(f: frame_t; channel, bits: natural) return integer
+  -- How many least significant bits a channel of a frame holds
+  function number_of(f: q_vector; channel: natural; c: q_config_t) return integer
   is
   begin
-    return to_integer(signed(f(channel).sample(bits-1 downto 0)));
+    return to_integer(signed(to_suv(c, f(channel))));
   end function;
 
   -- Walks a curve as a saturator reads it: every word holds a point
@@ -140,11 +147,12 @@ architecture arch of tb is
 
   procedure stream_put(signal m: out nsl_amba.axi4_stream.master_t;
                        signal s: in nsl_amba.axi4_stream.slave_t;
-                       constant cfg: config_t;
-                       constant f: frame_t) is
+                       constant cfg: q_stream_config_t;
+                       constant f: q_vector) is
   begin
     wait until falling_edge(clock_s);
-    m <= transfer(cfg, f, last => true);
+    m <= transfer(cfg, f, user => nsl_audio.pcm_stream.framing(block_start => true),
+                  lane_users => sideband_c, last => true);
 
     loop
       wait until rising_edge(clock_s);
@@ -157,8 +165,8 @@ architecture arch of tb is
 
   procedure stream_get(signal m: in nsl_amba.axi4_stream.master_t;
                        signal s: out nsl_amba.axi4_stream.slave_t;
-                       constant cfg: config_t;
-                       variable f: out frame_t) is
+                       constant cfg: q_stream_config_t;
+                       variable f: out q_vector) is
   begin
     wait until falling_edge(clock_s);
     s <= accept(cfg, true);
@@ -168,7 +176,12 @@ architecture arch of tb is
       exit when is_valid(cfg, m);
     end loop;
 
-    f := frame(cfg, m);
+    f := samples(cfg, m);
+    assert lane_users(cfg, m) = sideband_c
+      and nsl_audio.pcm_stream.is_block(cfg, m)
+      and is_last(cfg, m)
+      report "A beat lost its sideband or framing"
+      severity failure;
 
     wait until falling_edge(clock_s);
     s <= accept(cfg, false);
@@ -194,7 +207,8 @@ begin
   amp: nsl_audio.effect.pcm_gain
     generic map(
       in_config_c => narrow_c,
-      out_config_c => wide_c
+      out_config_c => wide_c,
+      gain_format_c => gain_format_c
       )
     port map(
       reset_n_i => reset_n_s,
@@ -213,7 +227,8 @@ begin
   rail: nsl_audio.effect.pcm_gain
     generic map(
       in_config_c => narrow_c,
-      out_config_c => narrow_c
+      out_config_c => narrow_c,
+      gain_format_c => gain_format_c
       )
     port map(
       reset_n_i => reset_n_s,
@@ -251,6 +266,7 @@ begin
     generic map(
       in_config_c => narrow_c,
       out_config_c => narrow_c,
+      blend_format_c => blend_format_c,
       rate_c => rate_c,
       lowpass_hz_c => 700.0,
       highpass_hz_c => 1500.0,
@@ -270,45 +286,45 @@ begin
       );
 
   main: process is
-    variable got: frame_t;
+    variable got: q_vector(0 to 1);
     variable left, right, last_level, level: integer;
 
     -- One frame in, one frame out, of the amplifier with headroom
     procedure amplify(constant a, b: integer;
                       variable ra, rb: out integer) is
-      variable f: frame_t;
+      variable f: q_vector(0 to 1);
     begin
       stream_put(amp_in_m_s, amp_in_s_s, narrow_c,
-                 frame_of(a, b, sample_bits_c));
+                 frame_of(a, b, narrow_format_c));
       stream_get(amp_out_m_s, amp_out_s_s, wide_c, f);
-      ra := number_of(f, 0, wide_bits_c);
-      rb := number_of(f, 1, wide_bits_c);
+      ra := number_of(f, 0, wide_format_c);
+      rb := number_of(f, 1, wide_format_c);
     end procedure;
 
     -- What the saturator makes of one number, on both channels at
     -- once so that the two are shown to stay apart
     procedure saturate(constant a, b: integer;
                        variable ra, rb: out integer) is
-      variable f: frame_t;
+      variable f: q_vector(0 to 1);
     begin
       stream_put(shaper_in_m_s, shaper_in_s_s, wide_c,
-                 frame_of(a, b, wide_bits_c));
+                 frame_of(a, b, wide_format_c));
       stream_get(shaper_out_m_s, shaper_out_s_s, narrow_c, f);
-      ra := number_of(f, 0, sample_bits_c);
-      rb := number_of(f, 1, sample_bits_c);
+      ra := number_of(f, 0, narrow_format_c);
+      rb := number_of(f, 1, narrow_format_c);
     end procedure;
 
     -- One frame through the tone control
     procedure filter(constant a: integer;
                      variable ra: out integer) is
-      variable f: frame_t;
+      variable f: q_vector(0 to 1);
       variable one, other: integer;
     begin
       stream_put(tone_in_m_s, tone_in_s_s, narrow_c,
-                 frame_of(a, -a, sample_bits_c));
+                 frame_of(a, -a, narrow_format_c));
       stream_get(tone_out_m_s, tone_out_s_s, narrow_c, f);
-      one := number_of(f, 0, sample_bits_c);
-      other := number_of(f, 1, sample_bits_c);
+      one := number_of(f, 0, narrow_format_c);
+      other := number_of(f, 1, narrow_format_c);
 
       -- The two channels are fed the same thing with opposite signs
       -- and must come back the same way.  Not to the bit: the filter
@@ -346,8 +362,8 @@ begin
     rail_out_s_s <= accept(narrow_c, false);
     shaper_out_s_s <= accept(narrow_c, false);
     tone_out_s_s <= accept(narrow_c, false);
-    gain_s <= to_ufixed(1.0, gain_s'left, gain_s'right);
-    blend_s <= to_ufixed(0.0, blend_s'left, blend_s'right);
+    gain_s <= to_q(gain_format_c, 1.0);
+    blend_s <= to_q(blend_format_c, 0.0);
     done_s <= "0";
 
     wait until reset_n_s = '1';
@@ -363,10 +379,10 @@ begin
       report "Unity gain gave " & to_string(left) & " and " & to_string(right)
       severity failure;
 
-    -- A gain of sixteen is sixteen times, exactly: a sample is an
-    -- integer and the wider stream states the same least significant
-    -- bit, so nothing is rounded here.
-    gain_s <= to_ufixed(16.0, gain_s'left, gain_s'right);
+    -- A gain of sixteen is sixteen times, exactly: the wider stream
+    -- states the same least significant bit, so nothing is rounded
+    -- here.
+    gain_s <= to_q(gain_format_c, 16.0);
     amplify(1234, -5678, left, right);
     assert left = 1234 * 16 and right = -5678 * 16
       report "Gain of sixteen gave " & to_string(left) & " and "
@@ -374,8 +390,8 @@ begin
       severity failure;
 
     -- A gain with a fraction rounds down, both ways, which is what
-    -- dropping the bits under the point does.
-    gain_s <= to_ufixed(2.5, gain_s'left, gain_s'right);
+    -- the outgoing format asks for.
+    gain_s <= to_q(gain_format_c, 2.5);
     amplify(3, -3, left, right);
     assert left = 7 and right = -8
       report "Gain of two and a half gave " & to_string(left) & " and "
@@ -383,16 +399,17 @@ begin
       severity failure;
 
     -- Asked for more than the stream can hold, an amplifier stops at
-    -- the rail rather than wrapping round it.
-    gain_s <= to_ufixed(16.0, gain_s'left, gain_s'right);
+    -- the rail rather than wrapping round it, as the outgoing format
+    -- asks for.
+    gain_s <= to_q(gain_format_c, 16.0);
     stream_put(rail_in_m_s, rail_in_s_s, narrow_c,
-               frame_of(2 ** 21, -(2 ** 21), sample_bits_c));
+               frame_of(2 ** 21, -(2 ** 21), narrow_format_c));
     stream_get(rail_out_m_s, rail_out_s_s, narrow_c, got);
-    assert number_of(got, 0, sample_bits_c) = full_scale_c
-      and number_of(got, 1, sample_bits_c) = -full_scale_c - 1
+    assert number_of(got, 0, narrow_format_c) = full_scale_c
+      and number_of(got, 1, narrow_format_c) = -full_scale_c - 1
       report "Gain past the rail gave "
-      & to_string(number_of(got, 0, sample_bits_c)) & " and "
-      & to_string(number_of(got, 1, sample_bits_c))
+      & to_string(number_of(got, 0, narrow_format_c)) & " and "
+      & to_string(number_of(got, 1, narrow_format_c))
       severity failure;
 
     -- Nothing in, nothing out.
@@ -444,7 +461,7 @@ begin
 
     -- At the bottom of its travel the tone control is the lowpass,
     -- and a lowpass eventually agrees with a steady signal.
-    blend_s <= to_ufixed(0.0, blend_s'left, blend_s'right);
+    blend_s <= to_q(blend_format_c, 0.0);
     filter_steady(100000, 2000, level);
     assert abs(level - 100000) < 64
       report "Lowpass settled at " & to_string(level) & " rather than 100000"
@@ -452,7 +469,7 @@ begin
 
     -- At the top of its travel it is the highpass, which has nothing
     -- to say about a signal that is not moving.
-    blend_s <= to_ufixed(1.0, blend_s'left, blend_s'right);
+    blend_s <= to_q(blend_format_c, 1.0);
     filter_steady(100000, 2000, level);
     assert abs(level) < 64
       report "Highpass settled at " & to_string(level) & " rather than nothing"
@@ -473,7 +490,7 @@ begin
       & " for a signal at half the frame rate"
       severity failure;
 
-    blend_s <= to_ufixed(0.0, blend_s'left, blend_s'right);
+    blend_s <= to_q(blend_format_c, 0.0);
     for i in 1 to 2000
     loop
       filter(100000, level);

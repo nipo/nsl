@@ -3,7 +3,7 @@ use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 use ieee.math_real.all;
 
-library nsl_amba, nsl_data, nsl_math, work;
+library nsl_amba, nsl_data, nsl_fixed_point, work;
 use nsl_data.bytestream.all;
 use nsl_data.endian.all;
 
@@ -23,15 +23,13 @@ use nsl_data.endian.all;
 -- a beat leaves some cycles after it arrived, which a stream says
 -- anyway.
 --
--- Headroom between blocks is a width, not a scale.  A sample is an
--- integer of sample_bits, so a stream of thirty two bit samples
--- feeding one of twenty four bit samples is stating the same least
--- significant bit with eight more bits above it: full scale is two
--- hundred and fifty six times as far away.  An amplifier that widens
--- its stream therefore has somewhere to put its gain, and the
--- saturator that follows knows how much room it was given by
--- subtracting the two widths.  Nothing has to agree on a scale
--- factor travelling beside the audio.
+-- Headroom between blocks is in the sample format.  Full scale is 1.0
+-- whatever the format, so a stream of sq(8, -23) samples feeding one of
+-- sq(0, -23) samples is stating the same least significant bit with
+-- eight more bits above full scale.  An amplifier whose outgoing format
+-- has headroom has somewhere to put its gain, and the saturator that
+-- follows brings it back to full scale.  Rounding and overflow follow
+-- the outgoing format.
 package effect is
 
   -- Transfer curve of the saturator, over the input range the table
@@ -66,20 +64,20 @@ package effect is
 
   -- An amplifier.
   --
-  -- Output is input times gain_i, saturated to what the outgoing
-  -- stream can hold.  Gain is a port rather than a generic: a knob
-  -- turns.
+  -- Output is input times gain_i, of format gain_format_c, rounded and
+  -- overflowing as the outgoing format states.  Gain is a port rather
+  -- than a generic: a knob turns.
   --
   -- Where the gain is meant to drive something into saturation rather
-  -- than to set a level, the outgoing stream wants to be wider than
-  -- the incoming one by as many bits as the gain has above unity.
-  -- Then nothing is saturated here and the block after decides what
-  -- to do about it, which is the whole point of putting a saturator
-  -- there.
+  -- than to set a level, the outgoing format wants as many bits of
+  -- headroom as the gain has above unity.  Then nothing overflows here
+  -- and the block after decides what to do about it, which is the
+  -- whole point of putting a saturator there.
   component pcm_gain is
     generic(
-      in_config_c : work.pcm_stream.config_t;
-      out_config_c : work.pcm_stream.config_t
+      in_config_c : nsl_fixed_point.stream.q_stream_config_t;
+      out_config_c : nsl_fixed_point.stream.q_stream_config_t;
+      gain_format_c : nsl_fixed_point.fixed_point.q_config_t
       );
     port(
       reset_n_i : in std_ulogic;
@@ -91,7 +89,7 @@ package effect is
       out_o : out nsl_amba.axi4_stream.master_t;
       out_i : in nsl_amba.axi4_stream.slave_t;
 
-      gain_i : in nsl_math.fixed.ufixed
+      gain_i : in nsl_fixed_point.fixed_point.q_t
       );
   end component;
 
@@ -104,18 +102,18 @@ package effect is
   -- keeps the multiplier small: a step is at most a couple of times
   -- the distance between two points, however tall the curve is.
   --
-  -- The table spans magnitudes from nothing up to 2**domain_l2_c
-  -- times what the outgoing stream calls full scale, and anything
-  -- past that comes out at full scale.  The incoming stream must
-  -- therefore be at least domain_l2_c bits wider than the outgoing
-  -- one, which is the headroom an amplifier before it was given.
+  -- The table spans magnitudes from nothing up to 2**domain_l2_c, and
+  -- anything past that comes out at full scale.  The incoming format
+  -- is free, though headroom past 2**domain_l2_c buys nothing.  Samples
+  -- are first rounded to the outgoing least significant bit following
+  -- the outgoing format, which must be full scale.
   --
   -- The curve is odd: a magnitude is looked up and the sign put back
   -- afterwards.
   component pcm_shaper is
     generic(
-      in_config_c : work.pcm_stream.config_t;
-      out_config_c : work.pcm_stream.config_t;
+      in_config_c : nsl_fixed_point.stream.q_stream_config_t;
+      out_config_c : nsl_fixed_point.stream.q_stream_config_t;
       shape_c : shape_t := SHAPE_TANH;
       -- Where the straight part ends, in output full scales.
       -- SHAPE_SOFT_KNEE only.
@@ -146,6 +144,9 @@ package effect is
   -- but fades between two of them, and it is why the middle of the
   -- travel sounds scooped rather than flat.
   --
+  -- blend_i is of format blend_format_c.  Output is rounded and
+  -- overflows as the outgoing format states.
+  --
   -- Corners are stated in hertz against rate_c, the rate the stream
   -- actually runs at, and turn into coefficients at elaboration.  A
   -- stream arriving at another rate is a filter at another corner --
@@ -159,8 +160,9 @@ package effect is
   -- many bits it takes; elaboration checks it.
   component pcm_tone is
     generic(
-      in_config_c : work.pcm_stream.config_t;
-      out_config_c : work.pcm_stream.config_t;
+      in_config_c : nsl_fixed_point.stream.q_stream_config_t;
+      out_config_c : nsl_fixed_point.stream.q_stream_config_t;
+      blend_format_c : nsl_fixed_point.fixed_point.q_config_t;
       -- Frames a second the stream is expected to run at
       rate_c : natural := 48000;
       lowpass_hz_c : real := 700.0;
@@ -177,7 +179,7 @@ package effect is
       out_o : out nsl_amba.axi4_stream.master_t;
       out_i : in nsl_amba.axi4_stream.slave_t;
 
-      blend_i : in nsl_math.fixed.ufixed
+      blend_i : in nsl_fixed_point.fixed_point.q_t
       );
   end component;
 
