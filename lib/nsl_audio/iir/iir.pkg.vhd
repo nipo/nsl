@@ -2,7 +2,7 @@ library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 
-library nsl_amba, nsl_audio;
+library nsl_amba, nsl_audio, nsl_fixed_point;
 
 -- Iterative fixed-point filters for framed PCM streams.
 package iir is
@@ -16,17 +16,19 @@ package iir is
   constant coefficient_a1_c: natural := 3;
   constant coefficient_a2_c: natural := 4;
 
-  -- Coefficients are packed stage first, with b0 in the least significant
-  -- coefficient_width_c bits, then b1, b2, a1 and a2.  Every field is a
-  -- two's-complement Q(coefficient_width_c-coefficient_fraction_bits_c-1).
-  -- (coefficient_fraction_bits_c) value.
+  -- Applies stage_count_c biquad sections to every channel of a PCM
+  -- stream.  Coefficients are packed stage first, with b0 in the least
+  -- significant bits, then b1, b2, a1 and a2, each serialized in
+  -- coefficient_format_c.  Products, accumulations and histories are
+  -- held in state_format_c, rounding and overflowing as it states.  Each
+  -- section output is rounded to the outgoing format.
   component pcm_iir_cascade is
     generic(
-      config_c: nsl_audio.pcm_stream.config_t;
+      in_config_c: nsl_fixed_point.stream.q_stream_config_t;
+      out_config_c: nsl_fixed_point.stream.q_stream_config_t;
       stage_count_c: natural range 1 to max_stage_count_c;
-      coefficient_width_c: positive := 24;
-      coefficient_fraction_bits_c: natural := 20;
-      guard_bits_c: natural := 4
+      coefficient_format_c: nsl_fixed_point.fixed_point.q_config_t;
+      state_format_c: nsl_fixed_point.fixed_point.q_config_t
       );
     port(
       reset_n_i: in std_ulogic;
@@ -39,7 +41,8 @@ package iir is
       out_i: in nsl_amba.axi4_stream.slave_t;
 
       coefficients_i: in std_ulogic_vector(
-        stage_count_c * biquad_coefficient_count_c * coefficient_width_c - 1
+        stage_count_c * biquad_coefficient_count_c
+        * nsl_fixed_point.fixed_point.width(coefficient_format_c) - 1
         downto 0);
       flush_i: in std_ulogic := '0'
       );

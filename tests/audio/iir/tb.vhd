@@ -2,8 +2,9 @@ library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 
-library nsl_amba, nsl_audio, nsl_simulation;
-use nsl_audio.pcm.all;
+library nsl_amba, nsl_audio, nsl_simulation, nsl_fixed_point;
+use nsl_fixed_point.fixed_point.all;
+use nsl_fixed_point.stream.all;
 use nsl_audio.pcm_stream.all;
 
 entity tb is
@@ -12,19 +13,21 @@ end entity;
 architecture arch of tb is
 
   constant stage_count_c: natural := 2;
-  constant coefficient_width_c: natural := 12;
-  constant coefficient_fraction_bits_c: natural := 8;
+  constant format_c: q_config_t := sq(0, -7, Q_ROUND_TRUNCATE, Q_OVERFLOW_SATURATE);
+  -- Coefficients are stored as integers of 1/256
+  constant coefficient_format_c: q_config_t := sq(3, -8);
+  constant coefficient_width_c: natural := width(coefficient_format_c);
+  constant state_format_c: q_config_t
+    := sq(4, -15, Q_ROUND_TRUNCATE, Q_OVERFLOW_SATURATE);
   constant coefficient_count_c: natural
     := stage_count_c * nsl_audio.iir.biquad_coefficient_count_c;
 
-  constant cfg_c: config_t := config(
+  constant cfg_c: q_stream_config_t := config(
     channels => 2,
-    sample_bits => 8,
+    format => format_c,
     sideband_bits => 2,
-    frames_per_packet => 4,
     id => 2,
     dest => 2,
-    keep => true,
     ready => true);
 
   signal clock_s, reset_n_s: std_ulogic;
@@ -35,23 +38,24 @@ architecture arch of tb is
     coefficient_count_c * coefficient_width_c - 1 downto 0);
   signal flush_s: std_ulogic;
 
-  function sample_of(value: integer) return sample_t
+  -- A sample of this many least significant bits
+  function sample_of(value: integer) return q_t
   is
   begin
-    return to_sample(unsigned(to_signed(value, 8)), CODING_SIGNED);
+    return from_suv(format_c, std_ulogic_vector(to_signed(value, 8)));
   end function;
 
-  function frame_of(left, right: integer;
-                    left_sideband, right_sideband: std_ulogic_vector(1 downto 0))
-    return frame_t
+  function frame_of(left, right: integer) return q_vector
   is
-    variable ret: frame_t := frame_zero_c;
   begin
-    ret(0).sample := sample_of(left);
-    ret(1).sample := sample_of(right);
-    ret(0).sideband(1 downto 0) := left_sideband;
-    ret(1).sideband(1 downto 0) := right_sideband;
-    return ret;
+    return q_vector'(sample_of(left), sample_of(right));
+  end function;
+
+  function number_of(beat: nsl_amba.axi4_stream.master_t;
+                     channel: natural) return integer
+  is
+  begin
+    return to_integer(signed(to_suv(format_c, sample(cfg_c, beat, channel))));
   end function;
 
   function coefficient_bank(b0, b1, b2, a1, a2: integer)
@@ -93,11 +97,11 @@ begin
 
   dut: nsl_audio.iir.pcm_iir_cascade
     generic map(
-      config_c => cfg_c,
+      in_config_c => cfg_c,
+      out_config_c => cfg_c,
       stage_count_c => stage_count_c,
-      coefficient_width_c => coefficient_width_c,
-      coefficient_fraction_bits_c => coefficient_fraction_bits_c,
-      guard_bits_c => 4)
+      coefficient_format_c => coefficient_format_c,
+      state_format_c => state_format_c)
     port map(
       reset_n_i => reset_n_s,
       clock_i => clock_s,
@@ -110,7 +114,6 @@ begin
 
   main: process is
     variable sent_v, observed_v: nsl_amba.axi4_stream.master_t;
-    variable got_v: frame_t;
 
     procedure flush is
     begin
@@ -152,18 +155,15 @@ begin
                        variable beat: out nsl_amba.axi4_stream.master_t) is
       variable request_v: nsl_amba.axi4_stream.master_t;
     begin
-      request_v := transfer(cfg_c, frame_of(left, right, "00", "00"));
+      request_v := transfer(cfg_c, frame_of(left, right));
       send_frame(request_v);
       receive_frame(beat);
     end procedure;
 
     procedure check_samples(constant beat: nsl_amba.axi4_stream.master_t;
                             constant left, right: integer) is
-      variable decoded_v: frame_t;
     begin
-      decoded_v := frame(cfg_c, beat);
-      assert to_integer(signed(decoded_v(0).sample(7 downto 0))) = left
-        and to_integer(signed(decoded_v(1).sample(7 downto 0))) = right
+      assert number_of(beat, 0) = left and number_of(beat, 1) = right
         report "Unexpected filtered samples"
         severity failure;
     end procedure;
@@ -178,26 +178,22 @@ begin
 
     sent_v := transfer(
       cfg => cfg_c,
-      frame => frame_of(37, -52, "01", "10"),
-      keep => false,
+      samples => frame_of(37, -52),
       id => "10",
+      user => framing(true, true),
+      lane_users => "1001",
       dest => "01",
-      last => true,
-      block_start => true,
-      error => true);
-    sent_v.strobe(0 to frame_bytes(cfg_c)-1) := "10";
+      last => true);
     send_frame(sent_v);
     receive_frame(observed_v);
-    got_v := frame(cfg_c, observed_v);
     check_samples(observed_v, 37, -52);
-    assert got_v(0).sideband(1 downto 0) = "01"
-      and got_v(1).sideband(1 downto 0) = "10"
-      and observed_v.user = sent_v.user
-      and observed_v.id = sent_v.id
-      and observed_v.dest = sent_v.dest
-      and observed_v.keep = sent_v.keep
-      and observed_v.strobe = sent_v.strobe
-      and observed_v.last = sent_v.last
+    assert lane_user(cfg_c, observed_v, 0) = "01"
+      and lane_user(cfg_c, observed_v, 1) = "10"
+      and is_block(cfg_c, observed_v)
+      and is_error(cfg_c, observed_v)
+      and nsl_fixed_point.stream.id(cfg_c, observed_v) = "10"
+      and nsl_fixed_point.stream.dest(cfg_c, observed_v) = "01"
+      and is_last(cfg_c, observed_v)
       report "AXI4-Stream metadata was not preserved"
       severity failure;
 
