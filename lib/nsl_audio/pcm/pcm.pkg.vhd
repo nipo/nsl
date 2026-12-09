@@ -2,7 +2,7 @@ library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 
-library nsl_math;
+library nsl_math, nsl_fixed_point;
 
 -- What a frame of PCM audio is made of, and what a stream of them
 -- runs at.
@@ -105,6 +105,18 @@ package pcm is
   constant rate_176k4_c: rate_t;
   constant rate_192k_c: rate_t;
 
+  -- Whether a sample format is full scale, i.e. covers [-1, 1). Only
+  -- full scale samples go on a wire. A format with a higher MSB has
+  -- headroom, and must be brought back to full scale by a component
+  -- choosing how to clip or compress.
+  function is_full_scale(format: nsl_fixed_point.fixed_point.q_config_t) return boolean;
+
+  -- Full scale format of a sample bits wide on a wire, rounding as
+  -- format does: what a sample in format becomes on the wire, and
+  -- what a wire sample is read as before turning it into format.
+  function wire_format(format: nsl_fixed_point.fixed_point.q_config_t;
+                       bits: positive) return nsl_fixed_point.fixed_point.q_config_t;
+
 end package pcm;
 
 package body pcm is
@@ -135,6 +147,20 @@ package body pcm is
       severity failure;
 
     return to_unsigned(hz, max_rate_width_c);
+  end function;
+
+  function is_full_scale(format: nsl_fixed_point.fixed_point.q_config_t) return boolean
+  is
+  begin
+    return format.is_signed and format.msb = 0;
+  end function;
+
+  function wire_format(format: nsl_fixed_point.fixed_point.q_config_t;
+                       bits: positive) return nsl_fixed_point.fixed_point.q_config_t
+  is
+  begin
+    return nsl_fixed_point.fixed_point.with_round(
+      nsl_fixed_point.fixed_point.sq(0, 1 - bits), format.round);
   end function;
 
   constant rate_32k_c: rate_t := to_rate(32_000);

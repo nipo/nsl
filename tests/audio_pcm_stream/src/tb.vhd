@@ -2,7 +2,9 @@ library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 
-library nsl_audio, nsl_amba, nsl_data, nsl_simulation;
+library nsl_audio, nsl_amba, nsl_data, nsl_simulation, nsl_fixed_point;
+use nsl_fixed_point.fixed_point.all;
+use nsl_fixed_point.serialization.all;
 use nsl_audio.pcm.all;
 use nsl_audio.pcm_stream.all;
 use nsl_data.bytestream.all;
@@ -22,6 +24,67 @@ architecture arch of tb is
 begin
 
   main: process is
+
+    -- The same frame through the frame API and through
+    -- nsl_fixed_point.stream must give the same beat
+    procedure check_layout(constant channels, bits, sideband_bits: positive;
+                           constant coding: coding_t;
+                           constant msg: string) is
+      constant q_coding_c: q_coding_t
+        := q_coding_t'val(boolean'pos(coding = CODING_UNSIGNED));
+      constant old_c: config_t := config(channels => channels, sample_bits => bits,
+                                         sideband_bits => sideband_bits, coding => coding);
+      constant format_c: q_config_t := sq(0, 1 - bits);
+      constant new_c: nsl_fixed_point.stream.q_stream_config_t
+        := config(channels => channels, format => format_c,
+                  sideband_bits => sideband_bits, coding => q_coding_c);
+      variable f: frame_t := frame_zero_c;
+      variable q: q_vector(0 to channels-1);
+      variable lanes: std_ulogic_vector(channels * sideband_bits - 1 downto 0);
+      variable field: unsigned(bits-1 downto 0);
+      variable a, b: master_t;
+    begin
+      assert is_pcm(new_c)
+        report msg & ": not a PCM configuration"
+        severity failure;
+
+      for c in 0 to channels-1
+      loop
+        field := resize(to_unsigned(c * 4093 + 1234, 16), bits);
+        field(bits-1) := to_unsigned(c, 1)(0);
+        f(c).sample := to_sample(field, coding);
+        if coding = CODING_UNSIGNED then
+          field(bits-1) := not field(bits-1);
+        end if;
+        q(c) := from_suv(format_c, std_ulogic_vector(field));
+        for k in 0 to sideband_bits-1
+        loop
+          f(c).sideband(k) := to_unsigned(c * 5 + k, 1)(0) xor to_unsigned(k, 2)(1);
+          lanes(c * sideband_bits + k) := f(c).sideband(k);
+        end loop;
+      end loop;
+
+      a := transfer(old_c, f, last => true, error => true);
+      b := nsl_fixed_point.stream.transfer(new_c, q, user => framing(error => true),
+                                           lane_users => lanes, last => true);
+      assert nsl_amba.axi4_stream."="(old_c.stream, new_c.stream)
+        report msg & ": stream configurations differ"
+        severity failure;
+      assert nsl_amba.axi4_stream.bytes(old_c.stream, a) = nsl_amba.axi4_stream.bytes(new_c.stream, b)
+        and nsl_amba.axi4_stream.user(old_c.stream, a) = nsl_amba.axi4_stream.user(new_c.stream, b)
+        and nsl_amba.axi4_stream.is_last(old_c.stream, a) = nsl_amba.axi4_stream.is_last(new_c.stream, b)
+        report msg & ": beats differ"
+        severity failure;
+      assert is_error(new_c, b) and not is_block(new_c, b)
+        report msg & ": framing does not read back"
+        severity failure;
+      for c in 0 to channels-1
+      loop
+        assert to_suv(format_c, nsl_fixed_point.stream.sample(new_c, b, c)) = to_suv(format_c, q(c))
+          report msg & ": sample does not read back"
+          severity failure;
+      end loop;
+    end procedure;
 
     -- One frame through a configuration and back
     procedure check_roundtrip(constant cfg: config_t;
@@ -212,6 +275,33 @@ begin
       severity failure;
     assert block_frame_count_c = 192
       report "A block of channel status is not 192 frames"
+      severity failure;
+
+    -- Frames over nsl_fixed_point.stream
+    check_layout(2, 24, 1, CODING_SIGNED, "q stereo 24");
+    check_layout(2, 20, 3, CODING_SIGNED, "q stereo 20");
+    check_layout(1, 8, 2, CODING_UNSIGNED, "q mono 8 unsigned");
+    check_layout(8, 32, 3, CODING_SIGNED, "q 8 channel 32");
+    check_layout(3, 12, 5, CODING_UNSIGNED, "q 3 channel 12 unsigned");
+
+    assert is_block(config(channels => 2, format => sq(0, -15)),
+                    nsl_fixed_point.stream.transfer(config(channels => 2, format => sq(0, -15)),
+                                                    q_vector'(zero(sq(0, -15)), zero(sq(0, -15))),
+                                                    user => framing(block_start => true)))
+      report "A block start does not read back"
+      severity failure;
+    assert not is_pcm(nsl_fixed_point.stream.q_stream_config(format => sq(0, -15), lanes => 2,
+                                                             user => framing_bits_c))
+      report "A stream without TLAST reads as PCM"
+      severity failure;
+
+    assert is_full_scale(sq(0, -23)) and not is_full_scale(sq(4, -15))
+      and not is_full_scale(uq(-1, -24))
+      report "Full scale formats are not told apart"
+      severity failure;
+    assert same_format(wire_format(sq(4, -15, Q_ROUND_HALF_EVEN), 24),
+                       sq(0, -23, Q_ROUND_HALF_EVEN))
+      report "Wire format is wrong"
       severity failure;
 
     -- Rates are values beside a stream, not part of its shape

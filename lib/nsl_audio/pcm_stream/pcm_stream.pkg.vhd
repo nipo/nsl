@@ -2,7 +2,7 @@ library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 
-library nsl_amba, nsl_audio, nsl_data, nsl_math;
+library nsl_amba, nsl_audio, nsl_data, nsl_math, nsl_fixed_point;
 use nsl_data.bytestream.all;
 use nsl_data.endian.all;
 use nsl_audio.pcm.all;
@@ -161,6 +161,35 @@ package pcm_stream is
 
   function accept(cfg: config_t;
                   ready: boolean := false) return slave_t;
+
+  -- PCM over nsl_fixed_point.stream.
+  --
+  -- A frame is a beat and a channel is a lane. Samples take the fewest
+  -- bytes, right aligned, least significant byte first. Beat sideband
+  -- is the framing bits, user_block_c and user_error_c. Each channel
+  -- has sideband_bits of lane sideband. TLAST is always present.
+  constant framing_bits_c: natural := 2;
+
+  -- Fails if the frame does not fit the maximum AXI4-Stream data width,
+  -- or framing and sideband the maximum user width
+  function config(
+    channels: positive;
+    format: nsl_fixed_point.fixed_point.q_config_t;
+    sideband_bits: natural := 0;
+    coding: nsl_fixed_point.serialization.q_coding_t := nsl_fixed_point.serialization.Q_CODING_TWOS_COMPLEMENT;
+    id: natural range 0 to nsl_amba.axi4_stream.max_id_width_c := 0;
+    dest: natural range 0 to nsl_amba.axi4_stream.max_dest_width_c := 0;
+    ready: boolean := true) return nsl_fixed_point.stream.q_stream_config_t;
+
+  -- Whether a configuration is laid out as config() makes it
+  function is_pcm(cfg: nsl_fixed_point.stream.q_stream_config_t) return boolean;
+
+  function is_block(cfg: nsl_fixed_point.stream.q_stream_config_t; m: master_t) return boolean;
+  function is_error(cfg: nsl_fixed_point.stream.q_stream_config_t; m: master_t) return boolean;
+
+  -- Beat sideband stating packet framing, see is_block() and is_error()
+  function framing(block_start: boolean := false;
+                   error: boolean := false) return std_ulogic_vector;
 
 end package;
 
@@ -424,6 +453,66 @@ package body pcm_stream is
   is
   begin
     return nsl_amba.axi4_stream.accept(as_stream_config(cfg), ready);
+  end function;
+
+  function config(
+    channels: positive;
+    format: nsl_fixed_point.fixed_point.q_config_t;
+    sideband_bits: natural := 0;
+    coding: nsl_fixed_point.serialization.q_coding_t := nsl_fixed_point.serialization.Q_CODING_TWOS_COMPLEMENT;
+    id: natural range 0 to nsl_amba.axi4_stream.max_id_width_c := 0;
+    dest: natural range 0 to nsl_amba.axi4_stream.max_dest_width_c := 0;
+    ready: boolean := true) return nsl_fixed_point.stream.q_stream_config_t
+  is
+  begin
+    return nsl_fixed_point.stream.q_stream_config(
+      format => format,
+      lanes => channels,
+      serial => nsl_fixed_point.serialization.q_serial(coding => coding),
+      user => framing_bits_c,
+      lane_user => sideband_bits,
+      id => id,
+      dest => dest,
+      ready => ready,
+      last => true);
+  end function;
+
+  function is_pcm(cfg: nsl_fixed_point.stream.q_stream_config_t) return boolean
+  is
+    use nsl_fixed_point.serialization.all;
+  begin
+    return cfg.user = framing_bits_c
+      and cfg.stream.has_last
+      and cfg.serial.bytes = 0
+      and cfg.serial.alignment = Q_ALIGN_RIGHT
+      and cfg.serial.padding = Q_PAD_EXTEND
+      and cfg.serial.endian = ENDIAN_LITTLE;
+  end function;
+
+  function is_block(cfg: nsl_fixed_point.stream.q_stream_config_t; m: master_t) return boolean
+  is
+  begin
+    return nsl_fixed_point.stream.user(cfg, m)(user_block_c) = '1';
+  end function;
+
+  function is_error(cfg: nsl_fixed_point.stream.q_stream_config_t; m: master_t) return boolean
+  is
+  begin
+    return nsl_fixed_point.stream.user(cfg, m)(user_error_c) = '1';
+  end function;
+
+  function framing(block_start: boolean := false;
+                   error: boolean := false) return std_ulogic_vector
+  is
+    variable ret: std_ulogic_vector(framing_bits_c-1 downto 0) := (others => '0');
+  begin
+    if block_start then
+      ret(user_block_c) := '1';
+    end if;
+    if error then
+      ret(user_error_c) := '1';
+    end if;
+    return ret;
   end function;
 
 end package body;
