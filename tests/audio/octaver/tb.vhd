@@ -2,8 +2,9 @@ library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 
-library nsl_amba, nsl_audio, nsl_simulation;
-use nsl_audio.pcm.all;
+library nsl_amba, nsl_audio, nsl_simulation, nsl_fixed_point;
+use nsl_fixed_point.fixed_point.all;
+use nsl_fixed_point.stream.all;
 use nsl_audio.pcm_stream.all;
 
 entity tb is
@@ -11,44 +12,43 @@ end entity;
 
 architecture arch of tb is
 
-  constant cfg_c : config_t := config(
+  constant format_c : q_config_t := sq(0, -7, Q_ROUND_TRUNCATE, Q_OVERFLOW_SATURATE);
+
+  constant cfg_c : q_stream_config_t := config(
     channels => 2,
-    sample_bits => 8,
+    format => format_c,
     sideband_bits => 2,
-    frames_per_packet => 4,
     id => 2,
     dest => 2,
-    keep => true,
     ready => true);
+
+  subtype frame_t is q_vector(0 to 1);
 
   signal clock_s, reset_n_s : std_ulogic;
   signal done_s : std_ulogic_vector(0 to 0);
   signal in_m_s, out_m_s : nsl_amba.axi4_stream.master_t;
   signal in_s_s, out_s_s : nsl_amba.axi4_stream.slave_t;
 
-  function sample_of(value : integer) return sample_t
+  -- A sample of this many least significant bits
+  function sample_of(value : integer) return q_t
   is
   begin
-    return to_sample(unsigned(to_signed(value, 8)), CODING_SIGNED);
+    return from_suv(format_c, std_ulogic_vector(to_signed(value, 8)));
   end function;
 
   function frame_of(left, right : integer) return frame_t
   is
-    variable ret : frame_t := frame_zero_c;
   begin
-    ret(0).sample := sample_of(left);
-    ret(0).sideband(0) := '1';
-    ret(0).sideband(1) := '0';
-    ret(1).sample := sample_of(right);
-    ret(1).sideband(0) := '0';
-    ret(1).sideband(1) := '1';
-    return ret;
+    return (sample_of(left), sample_of(right));
   end function;
+
+  -- Channel 0 sideband is "01", channel 1 is "10"
+  constant sideband_c : std_ulogic_vector(3 downto 0) := "1001";
 
   function number_of(value : frame_t; channel : natural) return integer
   is
   begin
-    return to_integer(signed(value(channel).sample(7 downto 0)));
+    return to_integer(signed(to_suv(format_c, value(channel))));
   end function;
 
   procedure stream_put(
@@ -65,9 +65,9 @@ architecture arch of tb is
     m <= transfer(cfg_c, f,
                   id => id,
                   dest => dest,
-                  last => last,
-                  block_start => block_start,
-                  error => error);
+                  user => framing(block_start, error),
+                  lane_users => sideband_c,
+                  last => last);
 
     loop
       wait until rising_edge(clock_s);
@@ -92,7 +92,7 @@ architecture arch of tb is
       exit when is_valid(cfg_c, m);
     end loop;
 
-    f := frame(cfg_c, m);
+    f := samples(cfg_c, m);
     observed := m;
 
     wait until falling_edge(clock_s);
@@ -166,16 +166,13 @@ begin
       report "Second zero crossing did not restore polarity"
       severity failure;
 
-    assert observed.last = '1'
-      and observed.user(user_block_c) = '0'
-      and observed.user(user_error_c) = '1'
-      and observed.user(user_sideband_c) = '1'
-      and observed.user(user_sideband_c + 1) = '0'
-      and observed.user(user_sideband_c + 2) = '0'
-      and observed.user(user_sideband_c + 3) = '1'
-      and observed.id(1 downto 0) = id_c
-      and observed.dest(1 downto 0) = dest_c
-      and observed.keep(0) = '1'
+    assert is_last(cfg_c, observed)
+      and not is_block(cfg_c, observed)
+      and is_error(cfg_c, observed)
+      and lane_user(cfg_c, observed, 0) = "01"
+      and lane_user(cfg_c, observed, 1) = "10"
+      and nsl_fixed_point.stream.id(cfg_c, observed) = id_c
+      and nsl_fixed_point.stream.dest(cfg_c, observed) = dest_c
       report "Octaver did not preserve packet or AXI sidebands"
       severity failure;
 

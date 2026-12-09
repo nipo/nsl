@@ -1,7 +1,7 @@
 library ieee;
 use ieee.std_logic_1164.all;
 
-library nsl_amba, nsl_audio, work;
+library nsl_amba, nsl_audio, nsl_fixed_point, work;
 
 -- A small set of octave effects for framed PCM streams.
 package octaver is
@@ -10,15 +10,16 @@ package octaver is
   -- square local oscillator. The oscillator toggles at negative-to-
   -- nonnegative zero crossings, so it is locked to the incoming pitch.
   --
-  -- The input and output configurations must describe the same signed PCM
-  -- frame shape. The effect keeps its crossing state across packet
+  -- The input and output configurations must have the same channels and
+  -- sideband. Output is rounded and overflows as the outgoing format
+  -- states. The effect keeps its crossing state across packet
   -- boundaries, as the audio stream is continuous across those boundaries.
   -- The output is the effected signal only. Use pcm_mixer to add a dry path.
   component pcm_octaver is
     generic(
-      in_config_c : nsl_audio.pcm_stream.config_t;
-      out_config_c : nsl_audio.pcm_stream.config_t
-       );
+      in_config_c : nsl_fixed_point.stream.q_stream_config_t;
+      out_config_c : nsl_fixed_point.stream.q_stream_config_t
+      );
     port(
       reset_n_i : in std_ulogic;
       clock_i : in std_ulogic;

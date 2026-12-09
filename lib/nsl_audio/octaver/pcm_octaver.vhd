@@ -2,15 +2,15 @@ library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 
-library nsl_amba, nsl_audio, nsl_math, nsl_synthesis;
-use nsl_audio.pcm.all;
+library nsl_amba, nsl_audio, nsl_synthesis, nsl_fixed_point;
+use nsl_fixed_point.fixed_point.all;
+use nsl_fixed_point.stream.all;
 use nsl_audio.pcm_stream.all;
-use nsl_math.fixed.all;
 
 entity pcm_octaver is
   generic(
-    in_config_c : nsl_audio.pcm_stream.config_t;
-    out_config_c : nsl_audio.pcm_stream.config_t
+    in_config_c : nsl_fixed_point.stream.q_stream_config_t;
+    out_config_c : nsl_fixed_point.stream.q_stream_config_t
     );
   port(
     reset_n_i : in std_ulogic;
@@ -26,13 +26,11 @@ end entity;
 
 architecture beh of pcm_octaver is
 
-  constant sample_bits_c : natural := in_config_c.sample_bits;
-  constant out_bits_c : natural := out_config_c.sample_bits;
-  constant channels_c : natural := in_config_c.channel_count;
+  constant in_c : q_config_t := in_config_c.format;
+  constant out_c : q_config_t := out_config_c.format;
+  constant channels_c : natural := in_config_c.lanes;
 
-  subtype sample_value_t is sfixed(sample_bits_c-1 downto 0);
-  subtype value_t is sfixed(sample_bits_c downto 0);
-  type phase_vector_t is array (natural range 0 to max_channel_count_c-1)
+  type phase_vector_t is array (natural range 0 to channels_c-1)
     of std_ulogic;
 
   type state_t is (
@@ -45,42 +43,26 @@ architecture beh of pcm_octaver is
   record
     state : state_t;
     taken : nsl_amba.axi4_stream.master_t;
-    made : frame_t;
-    channel : natural range 0 to max_channel_count_c-1;
+    made : q_vector(0 to channels_c-1);
+    channel : natural range 0 to channels_c-1;
     phase : phase_vector_t;
     previous_negative : phase_vector_t;
   end record;
 
   signal r, rin : regs_t;
 
-  function effected_sample(value : sample_value_t;
-                           phase : std_ulogic) return sample_t
-  is
-    variable sample, carrier : value_t;
-  begin
-    sample := resize(value, value_t'left, value_t'right);
-    carrier := sample;
-    if phase = '1' then
-      -- The extra value bit keeps the minimum negative sample representable
-      -- while the oscillator changes its polarity.
-      carrier := -carrier;
-    end if;
-
-    return to_sample(
-      unsigned(to_signed(resize_saturate(carrier, out_bits_c-1, 0))),
-      CODING_SIGNED);
-  end function;
-
 begin
 
   shape_check: nsl_synthesis.assertion.synth_assert
     generic map(
-      message_c => "An octaver keeps the signed PCM frame shape, AXI sidebands "
-       & "and packet markers unchanged",
-      condition_c => compatible(in_config_c, out_config_c)
-      and in_config_c.coding = CODING_SIGNED
-      and out_config_c.coding = CODING_SIGNED
-        )
+      message_c => "An octaver keeps the channels, AXI sidebands and packet "
+      & "markers unchanged",
+      condition_c => is_pcm(in_config_c) and is_pcm(out_config_c)
+      and out_config_c.lanes = channels_c
+      and out_config_c.lane_user = in_config_c.lane_user
+      and out_config_c.stream.id_width = in_config_c.stream.id_width
+      and out_config_c.stream.dest_width = in_config_c.stream.dest_width
+      )
     port map(
       unused_i => '0'
       );
@@ -94,7 +76,7 @@ begin
     if reset_n_i = '0' then
       r.state <= ST_TAKE;
       r.taken <= transfer_defaults(in_config_c);
-      r.made <= frame_zero_c;
+      r.made <= (others => zero(out_c));
       r.channel <= 0;
       r.phase <= (others => '0');
       r.previous_negative <= (others => '0');
@@ -102,15 +84,14 @@ begin
   end process;
 
   transition: process(r, in_i, out_i) is
-    variable taken_frame : frame_t;
-    variable sample : sample_value_t;
+    variable value : q_t;
+    variable negative : std_ulogic;
     variable phase : std_ulogic;
   begin
     rin <= r;
 
-    taken_frame := frame(in_config_c, r.taken);
-    sample := to_sfixed(
-      signed(taken_frame(r.channel).sample(sample_bits_c-1 downto 0)));
+    value := sample(in_config_c, r.taken, r.channel);
+    negative := sign(in_c, value);
 
     case r.state is
       when ST_TAKE =>
@@ -123,17 +104,19 @@ begin
 
       when ST_PROCESS =>
         phase := r.phase(r.channel);
-        if r.previous_negative(r.channel) = '1'
-          and sample(sample'left) = '0' then
+        if r.previous_negative(r.channel) = '1' and negative = '0' then
           phase := not phase;
         end if;
 
-        rin.made(r.channel).sample <= effected_sample(sample, phase);
-        rin.made(r.channel).sideband <= taken_frame(r.channel).sideband;
+        if phase = '1' then
+          rin.made(r.channel) <= neg(out_c, in_c, value);
+        else
+          rin.made(r.channel) <= resize(out_c, in_c, value);
+        end if;
 
         -- One rising zero crossing advances the divide-by-two oscillator.
         rin.phase(r.channel) <= phase;
-        rin.previous_negative(r.channel) <= sample(sample'left);
+        rin.previous_negative(r.channel) <= negative;
 
         if r.channel = channels_c-1 then
           rin.state <= ST_PUT;
@@ -149,21 +132,15 @@ begin
   end process;
 
   moore: process(r) is
-    variable output_m : nsl_amba.axi4_stream.master_t;
   begin
     in_o <= accept(in_config_c, r.state = ST_TAKE);
-
-    output_m := transfer(out_config_c, r.made,
-                         valid => r.state = ST_PUT,
-                         last => is_last(in_config_c, r.taken),
-                         block_start => is_block(in_config_c, r.taken),
-                         error => is_error(in_config_c, r.taken));
-    output_m.id := r.taken.id;
-    output_m.dest := r.taken.dest;
-    output_m.keep := r.taken.keep;
-    output_m.strobe := r.taken.strobe;
-
-    out_o <= output_m;
+    out_o <= transfer(out_config_c, r.made,
+                      id => id(in_config_c, r.taken),
+                      user => user(in_config_c, r.taken),
+                      lane_users => lane_users(in_config_c, r.taken),
+                      dest => dest(in_config_c, r.taken),
+                      valid => r.state = ST_PUT,
+                      last => is_last(in_config_c, r.taken));
   end process;
 
 end architecture;
