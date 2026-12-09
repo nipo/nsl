@@ -3,14 +3,14 @@ use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 use ieee.math_real.all;
 
-library nsl_amba, nsl_audio, nsl_clocking, nsl_color, nsl_data, nsl_digilent, nsl_i2s, nsl_icesugar, nsl_indication, nsl_logic, nsl_math,
+library nsl_amba, nsl_audio, nsl_clocking, nsl_color, nsl_data, nsl_digilent, nsl_fixed_point, nsl_i2s, nsl_icesugar, nsl_indication, nsl_logic, nsl_math,
   nsl_sipeed, nsl_uart, nsl_usb, nsl_video;
 use nsl_audio.effect.all;
 use nsl_logic.bool.all;
 use nsl_color.rgb.all;
 use nsl_data.bytestream.all;
 use nsl_data.text.all;
-use nsl_math.fixed.all;
+use nsl_fixed_point.fixed_point.all;
 use nsl_video.terminal.all;
 
 -- A fuzz box.
@@ -116,15 +116,17 @@ architecture arch of boundary is
   -- I2S wire is.  A guitar is one channel, so what comes off the
   -- input is narrowed to the side it is plugged into and what goes to
   -- the output is that one side on both.
-  constant stereo_c : nsl_audio.pcm_stream.config_t
-    := nsl_i2s.stream.stream_config(sample_bits => sample_bits_c);
-  constant mono_c : nsl_audio.pcm_stream.config_t
-    := nsl_audio.pcm_stream.config(channels => 1,
-                                   sample_bits => sample_bits_c);
-  constant driven_c : nsl_audio.pcm_stream.config_t
-    := nsl_audio.pcm_stream.config(channels => 1,
-                                   sample_bits => sample_bits_c
-                                   + headroom_bits_c);
+  constant sample_c : q_config_t
+    := sq(0, 1 - sample_bits_c, Q_ROUND_TRUNCATE, Q_OVERFLOW_SATURATE);
+  constant stereo_c : nsl_fixed_point.stream.q_stream_config_t
+    := nsl_i2s.stream.stream_config(format => sample_c);
+  constant mono_c : nsl_fixed_point.stream.q_stream_config_t
+    := nsl_audio.pcm_stream.config(channels => 1, format => sample_c);
+  constant driven_format_c : q_config_t
+    := sq(headroom_bits_c, 1 - sample_bits_c,
+          Q_ROUND_TRUNCATE, Q_OVERFLOW_SATURATE);
+  constant driven_c : nsl_fixed_point.stream.q_stream_config_t
+    := nsl_audio.pcm_stream.config(channels => 1, format => driven_format_c);
 
   -- Room for the recovery amplifier to work in.  It gives back a
   -- fixed twenty four decibels on a saturator output that already
@@ -134,10 +136,11 @@ architecture arch of boundary is
   -- saw the signal, which is a worse distortion than the one this box
   -- is for.
   constant makeup_bits_c : natural := 4;
-  constant boosted_c : nsl_audio.pcm_stream.config_t
-    := nsl_audio.pcm_stream.config(channels => 1,
-                                   sample_bits => sample_bits_c
-                                   + makeup_bits_c);
+  constant boosted_c : nsl_fixed_point.stream.q_stream_config_t
+    := nsl_audio.pcm_stream.config(
+      channels => 1,
+      format => sq(makeup_bits_c, 1 - sample_bits_c,
+                   Q_ROUND_TRUNCATE, Q_OVERFLOW_SATURATE));
 
   -- Frames are produced and taken at the same rate by construction --
   -- both converters run off the same word clock -- so this never
@@ -209,24 +212,20 @@ architecture arch of boundary is
   constant level_default_c : natural
     := (level_floor_tenth_db_c - 60) / step_tenth_db_c;
 
-  subtype drive_gain_t is ufixed(7 downto -8);
-  subtype makeup_gain_t is ufixed(3 downto -18);
-  subtype level_gain_t is ufixed(0 downto -22);
-  subtype blend_t is ufixed(0 downto -5);
-
-  type drive_gain_vector is array (natural range <>) of drive_gain_t;
-  type level_gain_vector is array (natural range <>) of level_gain_t;
-  type blend_vector is array (natural range <>) of blend_t;
+  constant drive_gain_format_c : q_config_t := uq(7, -8);
+  constant makeup_gain_format_c : q_config_t := uq(3, -18);
+  constant level_gain_format_c : q_config_t := uq(0, -22);
+  constant blend_format_c : q_config_t := uq(0, -5);
 
   -- Nothing to forty eight decibels
-  function drive_gains return drive_gain_vector
+  function drive_gains return q_vector
   is
-    variable ret: drive_gain_vector(0 to knob_steps_c-1);
+    variable ret: q_vector(0 to knob_steps_c-1);
   begin
     for i in ret'range
     loop
-      ret(i) := to_ufixed(10.0 ** (real(i * step_tenth_db_c) / 200.0),
-                          drive_gain_t'left, drive_gain_t'right);
+      ret(i) := to_q(drive_gain_format_c,
+                     10.0 ** (real(i * step_tenth_db_c) / 200.0));
     end loop;
     return ret;
   end function;
@@ -236,29 +235,28 @@ architecture arch of boundary is
   -- is actually set to is that less the recovery gain before it, so
   -- the panel states the gain of the output stage rather than the
   -- gain of one amplifier inside it.
-  function level_gains return level_gain_vector
+  function level_gains return q_vector
   is
-    variable ret: level_gain_vector(0 to knob_steps_c-1);
+    variable ret: q_vector(0 to knob_steps_c-1);
   begin
     for i in ret'range
     loop
-      ret(i) := to_ufixed(
+      ret(i) := to_q(
+        level_gain_format_c,
         10.0 ** (real(i * step_tenth_db_c - level_floor_tenth_db_c
-                      - makeup_tenth_db_c) / 200.0),
-        level_gain_t'left, level_gain_t'right);
+                      - makeup_tenth_db_c) / 200.0));
     end loop;
     return ret;
   end function;
 
   -- All lowpass to all highpass
-  function blends return blend_vector
+  function blends return q_vector
   is
-    variable ret: blend_vector(0 to knob_steps_c-1);
+    variable ret: q_vector(0 to knob_steps_c-1);
   begin
     for i in ret'range
     loop
-      ret(i) := to_ufixed(real(i) / real(knob_steps_c-1),
-                          blend_t'left, blend_t'right);
+      ret(i) := to_q(blend_format_c, real(i) / real(knob_steps_c-1));
     end loop;
     return ret;
   end function;
@@ -350,12 +348,11 @@ architecture arch of boundary is
   constant level_text_c : knob_text_vector(0 to knob_steps_c-1) := level_texts;
   constant tone_text_c : percent_text_vector(0 to knob_steps_c-1) := tone_texts;
 
-  constant drive_gain_c : drive_gain_vector(0 to knob_steps_c-1) := drive_gains;
-  constant makeup_gain_c : makeup_gain_t
-    := to_ufixed(10.0 ** (real(makeup_tenth_db_c) / 200.0),
-                 makeup_gain_t'left, makeup_gain_t'right);
-  constant level_gain_c : level_gain_vector(0 to knob_steps_c-1) := level_gains;
-  constant blend_c : blend_vector(0 to knob_steps_c-1) := blends;
+  constant drive_gain_c : q_vector(0 to knob_steps_c-1) := drive_gains;
+  constant makeup_gain_c : q_t
+    := to_q(makeup_gain_format_c, 10.0 ** (real(makeup_tenth_db_c) / 200.0));
+  constant level_gain_c : q_vector(0 to knob_steps_c-1) := level_gains;
+  constant blend_c : q_vector(0 to knob_steps_c-1) := blends;
 
   type knob_vector is array (natural range <>) of natural range 0 to knob_steps_c-1;
   type knob_position_vector is array (natural range <>) of natural range 0 to knob_position_max_c;
@@ -522,8 +519,14 @@ architecture arch of boundary is
   signal overflow_s, underflow_s : std_ulogic;
   signal lost_in_s, lost_out_s : unsigned(7 downto 0);
 
-  signal in_peak_s : nsl_audio.meter.peak_vector(0 to 0);
-  signal drive_peak_s : nsl_audio.meter.peak_vector(0 to 0);
+  constant in_peak_format_c : q_config_t
+    := nsl_audio.meter.peak_format(sample_c);
+  constant drive_peak_format_c : q_config_t
+    := nsl_audio.meter.peak_format(driven_format_c);
+  signal in_peak_s : q_vector(0 to 0);
+  signal drive_peak_s : q_vector(0 to 0);
+  signal in_peak_bits_s : unsigned(width(in_peak_format_c)-1 downto 0);
+  signal drive_peak_bits_s : unsigned(width(drive_peak_format_c)-1 downto 0);
   signal clipping_s : std_ulogic;
 
   signal usb_clock_s, usb_reset_n_s, usb_locked_s : std_ulogic;
@@ -559,9 +562,9 @@ architecture arch of boundary is
   signal knob_position_s : knob_position_vector(0 to knob_count_c-1);
   signal selected_s : natural range 0 to knob_count_c-1;
 
-  signal drive_gain_s : drive_gain_t;
-  signal level_gain_s : level_gain_t;
-  signal blend_s : blend_t;
+  signal drive_gain_s : q_t;
+  signal level_gain_s : q_t;
+  signal blend_s : q_t;
 
   signal second_s : natural range 0 to clk_hz_c-1;
   signal frames_s, rate_s : unsigned(19 downto 0);
@@ -753,7 +756,8 @@ begin
   drive: nsl_audio.effect.pcm_gain
     generic map(
       in_config_c => mono_c,
-      out_config_c => driven_c
+      out_config_c => driven_c,
+      gain_format_c => drive_gain_format_c
       )
     port map(
       reset_n_i => reset_n_s,
@@ -816,7 +820,8 @@ begin
   makeup: nsl_audio.effect.pcm_gain
     generic map(
       in_config_c => mono_c,
-      out_config_c => boosted_c
+      out_config_c => boosted_c,
+      gain_format_c => makeup_gain_format_c
       )
     port map(
       reset_n_i => reset_n_s,
@@ -835,6 +840,7 @@ begin
     generic map(
       in_config_c => boosted_c,
       out_config_c => boosted_c,
+      blend_format_c => blend_format_c,
       rate_c => rate_c,
       lowpass_hz_c => 700.0,
       highpass_hz_c => 1500.0
@@ -858,7 +864,8 @@ begin
   level: nsl_audio.effect.pcm_gain
     generic map(
       in_config_c => boosted_c,
-      out_config_c => mono_c
+      out_config_c => mono_c,
+      gain_format_c => level_gain_format_c
       )
     port map(
       reset_n_i => reset_n_s,
@@ -1236,7 +1243,7 @@ begin
   rates: process(clock_s, reset_n_s) is
   begin
     if rising_edge(clock_s) then
-      if nsl_audio.pcm_stream.is_taken(stereo_c, in_s.m, in_s.s) then
+      if nsl_fixed_point.stream.is_taken(stereo_c, in_s.m, in_s.s) then
         frames_s <= frames_s + 1;
       end if;
 
@@ -1280,10 +1287,10 @@ begin
   -- Lit while the drive is pushing past what the saturator hands
   -- back, which is the whole point of the thing but is worth being
   -- able to see.
-  clipping_s <= '1'
-                when drive_peak_s(0)(drive_peak_s(0)'left downto sample_bits_c-1)
-                /= (drive_peak_s(0)'left downto sample_bits_c-1 => '0')
-                else '0';
+  in_peak_bits_s <= unsigned(to_suv(in_peak_format_c, in_peak_s(0)));
+  drive_peak_bits_s <= unsigned(to_suv(drive_peak_format_c, drive_peak_s(0)));
+
+  clipping_s <= '0' when lt(drive_peak_format_c, drive_peak_s(0), 1.0) else '1';
 
   panel_text: nsl_video.terminal.terminal_labels_colormap
     generic map(
@@ -1367,12 +1374,9 @@ begin
         usb_text_s <= "SEARCHING";
       end if;
 
-      in_bar_s <= bar(meter_level(in_peak_s(0)(sample_bits_c-1 downto 0),
-                                  in_meter_width_c),
+      in_bar_s <= bar(meter_level(in_peak_bits_s, in_meter_width_c),
                       in_meter_width_c);
-      drive_bar_s <= bar(meter_level(
-        drive_peak_s(0)(sample_bits_c + headroom_bits_c-1 downto 0),
-        drive_meter_width_c),
+      drive_bar_s <= bar(meter_level(drive_peak_bits_s, drive_meter_width_c),
                          drive_meter_width_c);
     end if;
 

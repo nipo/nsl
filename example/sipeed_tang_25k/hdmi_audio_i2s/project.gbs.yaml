@@ -16,6 +16,8 @@ root:
     - nsl_hdmi.hdmi
     - nsl_audio.pcm
     - nsl_audio.pcm_stream
+    - nsl_fixed_point.fixed_point
+    - nsl_fixed_point.stream
     - nsl_i2s.clock
     - nsl_i2s.stream
     - nsl_amba.axi4_stream

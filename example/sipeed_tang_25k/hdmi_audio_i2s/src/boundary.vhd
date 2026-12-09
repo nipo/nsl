@@ -4,7 +4,7 @@ use ieee.numeric_std.all;
 
 library nsl_clocking, nsl_dvi, nsl_hdmi, nsl_i2c, nsl_video,
   nsl_icesugar, nsl_indication, nsl_color, nsl_digilent, nsl_audio,
-  nsl_i2s, nsl_amba, nsl_uart, nsl_data, nsl_math;
+  nsl_i2s, nsl_amba, nsl_uart, nsl_data, nsl_math, nsl_fixed_point;
 use nsl_data.bytestream.all;
 use nsl_data.text.all;
 use nsl_dvi.dvi.all;
@@ -91,8 +91,11 @@ architecture arch of boundary is
   -- channels of twenty four bits.  No sideband -- V, U and C say
   -- nothing an I2S wire can carry, and are shown on the panel instead
   -- of being dragged through the buffer.
-  constant audio_config_c : nsl_audio.pcm_stream.config_t
-    := nsl_hdmi.audio_stream.stream_config(sideband => false);
+  constant sample_bits_c : natural := 24;
+  constant audio_config_c : nsl_fixed_point.stream.q_stream_config_t
+    := nsl_hdmi.audio_stream.stream_config(
+      format => nsl_fixed_point.fixed_point.sq(0, 1 - sample_bits_c),
+      sideband => false);
 
   -- A slot is wider than a sample: the bit clock runs at 64 times the
   -- word clock because that divides the master clock by four, and the
@@ -220,7 +223,7 @@ architecture arch of boundary is
   signal held_peak_a_s, held_peak_b_s : unsigned(meter_bits_c-1 downto 0);
 
   signal i2s_ready_s, i2s_channel_s : std_ulogic;
-  signal i2s_sample_s : unsigned(audio_config_c.sample_bits-1 downto 0);
+  signal i2s_sample_s : unsigned(sample_bits_c-1 downto 0);
   signal i2s_slot_s : unsigned(slot_bits_c-1 downto 0);
 
   -- Frames the link brought in and frames the converter took, each
