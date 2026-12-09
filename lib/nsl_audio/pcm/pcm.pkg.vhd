@@ -2,21 +2,18 @@ library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 
-library nsl_math, nsl_fixed_point;
+library nsl_fixed_point;
 
--- What a frame of PCM audio is made of, and what a stream of them
--- runs at.
+-- Vocabulary of PCM audio: what a sample is, what a stream of frames
+-- runs at, and how IEC 60958 channel status is cut into blocks.
 --
 -- A frame is one sample of every channel, taken at the same instant.
 -- Channels are numbered in the order the layout names them, so a
 -- stereo stream sends left as channel 0 and right as channel 1.
 --
--- A sample is right aligned and, when the coding is signed, sign
--- extended: bit zero is the least significant bit whatever the width,
--- and arithmetic on one needs no shift.  A transport carrying samples
--- left justified in a wider field -- HDMI states twenty bit audio in
--- twenty four bits -- is stating a sample of the wider width whose low
--- bits are zero, which is the same number and needs no shift either.
+-- A sample is a nsl_fixed_point value.  A full scale sample covers
+-- [-1, 1), whatever its count of bits: more bits only add precision.
+-- A format with a higher MSB has headroom above full scale.
 --
 -- Alongside a sample a channel may carry sideband bits.  IEC 60958
 -- puts three of them next to every sample: V, set when the sample is
@@ -35,47 +32,6 @@ library nsl_math, nsl_fixed_point;
 -- a rate travels beside a stream as a value rather than inside it as a
 -- type, and changing rate costs nothing.
 package pcm is
-
-  constant max_channel_count_c: natural := 8;
-  constant max_sample_bits_c: natural := 32;
-  constant max_sideband_bits_c: natural := 8;
-
-  -- How a sample's bits are to be read.  Linear PCM is signed two's
-  -- complement nearly everywhere; unsigned turns up in eight bit wave
-  -- files.  Companded and floating point samples are not PCM and want
-  -- a conversion stage rather than a flag.
-  type coding_t is (CODING_SIGNED, CODING_UNSIGNED);
-
-  subtype sample_t is unsigned(max_sample_bits_c-1 downto 0);
-  subtype sideband_t is std_ulogic_vector(max_sideband_bits_c-1 downto 0);
-
-  constant sample_zero_c: sample_t := (others => '0');
-  constant sideband_zero_c: sideband_t := (others => '0');
-
-  type channel_t is
-  record
-    sample: sample_t;
-    sideband: sideband_t;
-  end record;
-
-  -- One frame.  Channel 0 is the one the layout names first.
-  type frame_t is array (natural range 0 to max_channel_count_c-1) of channel_t;
-  type frame_vector is array (natural range <>) of frame_t;
-
-  constant channel_zero_c: channel_t := (sample => sample_zero_c,
-                                         sideband => sideband_zero_c);
-  constant frame_zero_c: frame_t := (others => channel_zero_c);
-
-  -- Bytes a sample of this many bits is held in.  Samples sit on byte
-  -- boundaries so that a stream written to memory lands on the layout
-  -- everything else expects, and so that byte lanes keep meaning
-  -- something.
-  function sample_bytes(bits: natural) return natural;
-
-  -- Reads a sample out of the field it was held in, which is as wide
-  -- as sample_bytes made it.  Signed samples are sign extended, so
-  -- what comes back is the same number at the full width.
-  function to_sample(field: unsigned; coding: coding_t) return sample_t;
 
   -- Frames a block of channel status takes.  IEC 60958 sends one bit
   -- of it per frame per channel, so this is how many frames it takes
@@ -120,24 +76,6 @@ package pcm is
 end package pcm;
 
 package body pcm is
-
-  function sample_bytes(bits: natural) return natural
-  is
-  begin
-    return (bits + 7) / 8;
-  end function;
-
-  function to_sample(field: unsigned; coding: coding_t) return sample_t
-  is
-  begin
-    case coding is
-      when CODING_SIGNED =>
-        return unsigned(resize(signed(field), max_sample_bits_c));
-
-      when CODING_UNSIGNED =>
-        return resize(field, max_sample_bits_c);
-    end case;
-  end function;
 
   function to_rate(hz: natural) return rate_t
   is
