@@ -3,7 +3,7 @@ use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 
 library nsl_dvi, nsl_hdmi, nsl_video, nsl_color, nsl_spdif, nsl_audio,
-  nsl_amba, nsl_data, nsl_simulation;
+  nsl_amba, nsl_data, nsl_simulation, nsl_fixed_point;
 use nsl_video.mode.all;
 use nsl_video.pixel_stream.all;
 use nsl_data.bytestream.all;
@@ -91,8 +91,15 @@ architecture arch of tb is
   signal counting_s: boolean := false;
 
   -- And on out of HDMI's shape into the one anything else takes
-  constant stream_cfg_c: nsl_audio.pcm_stream.config_t
+  constant stream_cfg_c: nsl_fixed_point.stream.q_stream_config_t
     := nsl_hdmi.audio_stream.stream_config;
+
+  function stream_word(m: nsl_amba.axi4_stream.master_t; ch: natural) return std_ulogic_vector
+  is
+  begin
+    return nsl_fixed_point.fixed_point.to_suv(
+      stream_cfg_c.format, nsl_fixed_point.stream.sample(stream_cfg_c, m, ch));
+  end function;
   signal stream_m_s: nsl_amba.axi4_stream.master_t;
   signal stream_s_s: nsl_amba.axi4_stream.slave_t;
   signal overflow_s: std_ulogic;
@@ -313,12 +320,11 @@ begin
       );
 
   -- Nothing holds the stream up here, so nothing may be lost
-  stream_s_s <= nsl_audio.pcm_stream.accept(stream_cfg_c, true);
+  stream_s_s <= nsl_fixed_point.stream.accept(stream_cfg_c, true);
 
   -- The same samples again, this time as frames on a stream, cut into
   -- packets a block long
   stream_check: process is
-    variable f: nsl_audio.pcm.frame_t;
     variable index: unsigned(19 downto 0);
     variable beats, packets: natural;
   begin
@@ -329,42 +335,42 @@ begin
     -- is rightly a short one
     loop
       wait until rising_edge(clock_s)
-        and nsl_audio.pcm_stream.is_taken(stream_cfg_c, stream_m_s, stream_s_s);
+        and nsl_fixed_point.stream.is_taken(stream_cfg_c, stream_m_s, stream_s_s);
       exit when nsl_audio.pcm_stream.is_block(stream_cfg_c, stream_m_s);
     end loop;
 
-    f := nsl_audio.pcm_stream.frame(stream_cfg_c, stream_m_s);
-    index := f(0).sample(23 downto 4);
+    index := unsigned(stream_word(stream_m_s, 0)(23 downto 4));
     beats := 0;
 
     loop
-      assert f(0).sample = nsl_audio.pcm.to_sample(unsigned'(index & aux_a_c), nsl_audio.pcm.CODING_SIGNED)
+      assert stream_word(stream_m_s, 0) = std_ulogic_vector(index) & std_ulogic_vector(aux_a_c)
         report "Stream beat " & to_string(beats) & " of packet "
         & to_string(packets) & " carries "
-        & to_hex_string(std_ulogic_vector(f(0).sample(23 downto 0)))
+        & to_hex_string(stream_word(stream_m_s, 0))
         & " on channel 0, not "
         & to_hex_string(std_ulogic_vector'(std_ulogic_vector(index)
                                            & std_ulogic_vector(aux_a_c)))
         severity failure;
-      assert f(1).sample = nsl_audio.pcm.to_sample(unsigned'((not index) & aux_b_c), nsl_audio.pcm.CODING_SIGNED)
+      assert stream_word(stream_m_s, 1) = std_ulogic_vector(not index) & std_ulogic_vector(aux_b_c)
         report "Stream beat " & to_string(beats) & " does not carry the other "
         & "channel on channel 1"
         severity failure;
 
       -- Linear PCM went in, so V may not be set on either channel
-      assert f(0).sideband(0) = '0' and f(1).sideband(0) = '0'
+      assert nsl_fixed_point.stream.lane_user(stream_cfg_c, stream_m_s, 0)(0) = '0'
+        and nsl_fixed_point.stream.lane_user(stream_cfg_c, stream_m_s, 1)(0) = '0'
         report "A stream beat states its samples are not PCM"
         severity failure;
 
       beats := beats + 1;
 
-      if nsl_audio.pcm_stream.is_last(stream_cfg_c, stream_m_s) then
+      if nsl_fixed_point.stream.is_last(stream_cfg_c, stream_m_s) then
         assert not nsl_audio.pcm_stream.is_error(stream_cfg_c, stream_m_s)
           report "Packet " & to_string(packets) & " came out marked in error"
           severity failure;
-        assert beats = stream_cfg_c.frames_per_packet
+        assert beats = nsl_audio.pcm.block_frame_count_c
           report "Packet " & to_string(packets) & " held " & to_string(beats)
-          & " frames, not " & to_string(stream_cfg_c.frames_per_packet)
+          & " frames, not " & to_string(nsl_audio.pcm.block_frame_count_c)
           severity failure;
 
         packets := packets + 1;
@@ -375,8 +381,7 @@ begin
       index := index + 1;
 
       wait until rising_edge(clock_s)
-        and nsl_audio.pcm_stream.is_taken(stream_cfg_c, stream_m_s, stream_s_s);
-      f := nsl_audio.pcm_stream.frame(stream_cfg_c, stream_m_s);
+        and nsl_fixed_point.stream.is_taken(stream_cfg_c, stream_m_s, stream_s_s);
 
       -- A block may only open where a packet does
       if nsl_audio.pcm_stream.is_block(stream_cfg_c, stream_m_s) then

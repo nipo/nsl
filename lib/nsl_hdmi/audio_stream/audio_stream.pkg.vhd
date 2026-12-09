@@ -2,7 +2,7 @@ library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 
-library nsl_amba, nsl_audio, work;
+library nsl_amba, nsl_audio, nsl_fixed_point, work;
 
 -- Carries the audio an HDMI link brought in on an AXI4-Stream, in the
 -- shape nsl_audio.pcm_stream states.
@@ -22,8 +22,9 @@ package audio_stream is
   -- thing to do once something says what the real width is, which the
   -- audio infoframe does and this does not read.
   function stream_config(
+    format: nsl_fixed_point.fixed_point.q_config_t := nsl_fixed_point.fixed_point.sq(0, -23);
     sideband: boolean := true;
-    ready: boolean := true) return nsl_audio.pcm_stream.config_t;
+    ready: boolean := true) return nsl_fixed_point.stream.q_stream_config_t;
 
   -- Turns what nsl_hdmi.audio.hdmi_audio_receiver hands out into that
   -- stream.
@@ -48,7 +49,7 @@ package audio_stream is
   -- anything downstream will want them evenly.
   component hdmi_audio_stream_source is
     generic(
-      config_c : nsl_audio.pcm_stream.config_t
+      config_c : nsl_fixed_point.stream.q_stream_config_t
       );
     port(
       reset_n_i : in std_ulogic;
@@ -72,8 +73,9 @@ end package audio_stream;
 package body audio_stream is
 
   function stream_config(
+    format: nsl_fixed_point.fixed_point.q_config_t := nsl_fixed_point.fixed_point.sq(0, -23);
     sideband: boolean := true;
-    ready: boolean := true) return nsl_audio.pcm_stream.config_t
+    ready: boolean := true) return nsl_fixed_point.stream.q_stream_config_t
   is
     variable sideband_bits: natural;
   begin
@@ -85,9 +87,8 @@ package body audio_stream is
 
     return nsl_audio.pcm_stream.config(
       channels => 2,
-      sample_bits => 24,
+      format => format,
       sideband_bits => sideband_bits,
-      coding => nsl_audio.pcm.CODING_SIGNED,
       ready => ready);
   end function;
 
