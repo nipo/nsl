@@ -156,6 +156,7 @@ package body stream is
     return same_format(left.format, right.format)
       and left.lanes = right.lanes
       and sample_bytes(left) = sample_bytes(right)
+      and left.serial.coding = right.serial.coding
       and left.serial.alignment = right.serial.alignment
       and left.serial.endian = right.serial.endian;
   end function;
