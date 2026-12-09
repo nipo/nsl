@@ -2,9 +2,9 @@ library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 
-library nsl_amba, nsl_audio, nsl_data, nsl_simulation;
-use nsl_audio.pcm.all;
-use nsl_audio.pcm_stream.all;
+library nsl_amba, nsl_audio, nsl_data, nsl_simulation, nsl_fixed_point;
+use nsl_fixed_point.fixed_point.all;
+use nsl_fixed_point.stream.all;
 use nsl_audio.meter.all;
 use nsl_data.text.all;
 
@@ -29,29 +29,36 @@ architecture arch of tb is
   -- audio to see it fall.
   constant decay_l2_c: natural := 4;
 
-  constant config_c: config_t := nsl_audio.metadata.plain_config(
-    channels => 2, sample_bits => sample_bits_c);
+  constant format_c: q_config_t := sq(0, 1 - sample_bits_c);
+  constant config_c: q_stream_config_t := nsl_audio.metadata.plain_config(
+    channels => 2, format => format_c);
+  constant peak_format_c: q_config_t := peak_format(format_c);
 
   signal clock_s, reset_n_s: std_ulogic;
   signal done_s: std_ulogic_vector(0 to 0);
 
   signal watched_m_s: nsl_amba.axi4_stream.master_t;
   signal watched_s_s: nsl_amba.axi4_stream.slave_t;
-  signal peak_s: peak_vector(0 to 1);
+  signal peak_s: q_vector(0 to 1);
 
-  function sample_of(v: integer) return sample_t
+  -- A sample of this many least significant bits
+  function sample_of(v: integer) return q_t
   is
   begin
-    return to_sample(unsigned(to_signed(v, sample_bits_c)), CODING_SIGNED);
+    return from_suv(format_c, std_ulogic_vector(to_signed(v, sample_bits_c)));
   end function;
 
-  function frame_of(a, b: integer) return frame_t
+  function frame_of(a, b: integer) return q_vector
   is
-    variable ret: frame_t := frame_zero_c;
   begin
-    ret(0).sample := sample_of(a);
-    ret(1).sample := sample_of(b);
-    return ret;
+    return q_vector'(sample_of(a), sample_of(b));
+  end function;
+
+  -- How many least significant bits a reading holds
+  function level_of(v: q_t) return integer
+  is
+  begin
+    return to_integer(unsigned(to_suv(peak_format_c, v)));
   end function;
 
 begin
@@ -119,26 +126,26 @@ begin
     wait until reset_n_s = '1';
 
     -- Nothing has gone by, so there is nothing to show.
-    assert to_integer(peak_s(0)) = 0 and to_integer(peak_s(1)) = 0
+    assert level_of(peak_s(0)) = 0 and level_of(peak_s(1)) = 0
       report "Meter had something to say before anything happened"
       severity failure;
 
     -- A sample arrives and the meter is there at once, on both
     -- channels, and a negative one counts for as much as a positive.
     beat(100000, -100000);
-    assert to_integer(peak_s(0)) = 100000
-      report "Meter read " & to_string(to_integer(peak_s(0)))
+    assert level_of(peak_s(0)) = 100000
+      report "Meter read " & to_string(level_of(peak_s(0)))
       & " for a sample of 100000"
       severity failure;
-    assert to_integer(peak_s(1)) = 100000
-      report "Meter read " & to_string(to_integer(peak_s(1)))
+    assert level_of(peak_s(1)) = 100000
+      report "Meter read " & to_string(level_of(peak_s(1)))
       & " for a sample of -100000"
       severity failure;
 
     -- A quieter one does not pull it down straight away.
     beat(1, -1);
-    assert to_integer(peak_s(0)) > 90000
-      report "Meter fell to " & to_string(to_integer(peak_s(0)))
+    assert level_of(peak_s(0)) > 90000
+      report "Meter fell to " & to_string(level_of(peak_s(0)))
       & " on one quiet sample"
       severity failure;
 
@@ -147,7 +154,7 @@ begin
     loop
       beat(0, 0);
     end loop;
-    level := to_integer(peak_s(0));
+    level := level_of(peak_s(0));
     assert level < 50000 and level > 20000
       report "Meter sat at " & to_string(level) & " after sixteen frames"
       severity failure;
@@ -157,21 +164,21 @@ begin
     loop
       beat(0, 0);
     end loop;
-    assert to_integer(peak_s(0)) = 0
-      report "Meter stuck at " & to_string(to_integer(peak_s(0)))
+    assert level_of(peak_s(0)) = 0
+      report "Meter stuck at " & to_string(level_of(peak_s(0)))
       severity failure;
 
     -- A beat nobody took never happened.
     held_back(4000000, 4000000);
-    assert to_integer(peak_s(0)) = 0
+    assert level_of(peak_s(0)) = 0
       report "Meter counted a beat that was never exchanged"
       severity failure;
 
     -- One channel loud, the other silent, and the two stay apart.
     beat(2000000, 0);
-    assert to_integer(peak_s(0)) = 2000000 and to_integer(peak_s(1)) = 0
-      report "Meter read " & to_string(to_integer(peak_s(0))) & " and "
-      & to_string(to_integer(peak_s(1)))
+    assert level_of(peak_s(0)) = 2000000 and level_of(peak_s(1)) = 0
+      report "Meter read " & to_string(level_of(peak_s(0))) & " and "
+      & to_string(level_of(peak_s(1)))
       severity failure;
 
     wait until falling_edge(clock_s);
