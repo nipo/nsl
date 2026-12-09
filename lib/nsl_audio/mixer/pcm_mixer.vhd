@@ -2,17 +2,17 @@ library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 
-library nsl_amba, nsl_audio, nsl_math, nsl_synthesis;
-use nsl_audio.pcm.all;
+library nsl_amba, nsl_audio, nsl_synthesis, nsl_fixed_point;
+use nsl_fixed_point.fixed_point.all;
+use nsl_fixed_point.stream.all;
 use nsl_audio.pcm_stream.all;
-use nsl_math.fixed.all;
 
 entity pcm_mixer is
   generic(
-    in_a_config_c : nsl_audio.pcm_stream.config_t;
-    in_b_config_c : nsl_audio.pcm_stream.config_t;
-    out_config_c : nsl_audio.pcm_stream.config_t;
-    guard_bits_c : natural := 4
+    in_a_config_c : nsl_fixed_point.stream.q_stream_config_t;
+    in_b_config_c : nsl_fixed_point.stream.q_stream_config_t;
+    out_config_c : nsl_fixed_point.stream.q_stream_config_t;
+    gain_format_c : nsl_fixed_point.fixed_point.q_config_t
     );
   port(
     reset_n_i : in std_ulogic;
@@ -27,17 +27,18 @@ entity pcm_mixer is
     out_o : out nsl_amba.axi4_stream.master_t;
     out_i : in nsl_amba.axi4_stream.slave_t;
 
-    gain_a_i : in nsl_math.fixed.ufixed;
-    gain_b_i : in nsl_math.fixed.ufixed
+    gain_a_i : in nsl_fixed_point.fixed_point.q_t;
+    gain_b_i : in nsl_fixed_point.fixed_point.q_t
     );
 end entity;
 
 architecture beh of pcm_mixer is
 
-  constant sample_bits_c : natural := in_a_config_c.sample_bits;
-  constant channels_c : natural := in_a_config_c.channel_count;
+  constant channels_c : natural := in_a_config_c.lanes;
 
-  subtype value_t is sfixed(sample_bits_c downto -guard_bits_c);
+  constant scaled_a_c : q_config_t := mul_config(in_a_config_c.format, gain_format_c);
+  constant scaled_b_c : q_config_t := mul_config(in_b_config_c.format, gain_format_c);
+
   type state_t is (ST_TAKE, ST_MIX, ST_PUT);
 
   type regs_t is
@@ -45,8 +46,8 @@ architecture beh of pcm_mixer is
     state : state_t;
     taken_a : nsl_amba.axi4_stream.master_t;
     taken_b : nsl_amba.axi4_stream.master_t;
-    made : frame_t;
-    channel : natural range 0 to max_channel_count_c-1;
+    made : q_vector(0 to channels_c-1);
+    channel : natural range 0 to channels_c-1;
   end record;
 
   signal r, rin : regs_t;
@@ -55,13 +56,15 @@ begin
 
   shape_check: nsl_synthesis.assertion.synth_assert
     generic map(
-      message_c => "A mixer takes two compatible signed PCM streams and "
-      & "keeps the output stream compatible with them",
-      condition_c => compatible(in_a_config_c, in_b_config_c)
-      and compatible(in_a_config_c, out_config_c)
-      and in_a_config_c.coding = CODING_SIGNED
-      and in_b_config_c.coding = CODING_SIGNED
-      and out_config_c.coding = CODING_SIGNED
+      message_c => "A mixer takes two PCM streams of the same channels and "
+      & "gives one of the same channels and sideband as input A",
+      condition_c => is_pcm(in_a_config_c) and is_pcm(in_b_config_c)
+      and is_pcm(out_config_c)
+      and in_b_config_c.lanes = channels_c
+      and out_config_c.lanes = channels_c
+      and out_config_c.lane_user = in_a_config_c.lane_user
+      and out_config_c.stream.id_width = in_a_config_c.stream.id_width
+      and out_config_c.stream.dest_width = in_a_config_c.stream.dest_width
       )
     port map(
       unused_i => '0'
@@ -77,33 +80,22 @@ begin
       r.state <= ST_TAKE;
       r.taken_a <= transfer_defaults(in_a_config_c);
       r.taken_b <= transfer_defaults(in_b_config_c);
-      r.made <= frame_zero_c;
+      r.made <= (others => zero(out_config_c.format));
       r.channel <= 0;
     end if;
   end process;
 
   transition: process(r, in_a_i, in_b_i, out_i, gain_a_i, gain_b_i) is
-    variable frame_a : frame_t;
-    variable frame_b : frame_t;
-    variable sample_a : value_t;
-    variable sample_b : value_t;
-    variable scaled_a : value_t;
-    variable scaled_b : value_t;
-    variable mixed : sfixed(value_t'left+1 downto value_t'right);
+    variable scaled_a, scaled_b : q_t;
   begin
     rin <= r;
 
-    frame_a := frame(in_a_config_c, r.taken_a);
-    frame_b := frame(in_b_config_c, r.taken_b);
-    sample_a := resize(
-      to_sfixed(signed(frame_a(r.channel).sample(sample_bits_c-1 downto 0))),
-      value_t'left, value_t'right);
-    sample_b := resize(
-      to_sfixed(signed(frame_b(r.channel).sample(sample_bits_c-1 downto 0))),
-      value_t'left, value_t'right);
-    scaled_a := mul(sample_a, gain_a_i, value_t'left, value_t'right);
-    scaled_b := mul(sample_b, gain_b_i, value_t'left, value_t'right);
-    mixed := add_extend(scaled_a, scaled_b);
+    scaled_a := mul(scaled_a_c, in_a_config_c.format,
+                    sample(in_a_config_c, r.taken_a, r.channel),
+                    gain_format_c, gain_a_i);
+    scaled_b := mul(scaled_b_c, in_b_config_c.format,
+                    sample(in_b_config_c, r.taken_b, r.channel),
+                    gain_format_c, gain_b_i);
 
     case r.state is
       when ST_TAKE =>
@@ -116,10 +108,8 @@ begin
         end if;
 
       when ST_MIX =>
-        rin.made(r.channel).sample <= to_sample(
-          unsigned(to_signed(resize_saturate(mixed, sample_bits_c-1, 0))),
-          CODING_SIGNED);
-        rin.made(r.channel).sideband <= frame_a(r.channel).sideband;
+        rin.made(r.channel) <= add(out_config_c.format,
+                                   scaled_a_c, scaled_a, scaled_b_c, scaled_b);
 
         if r.channel = channels_c-1 then
           rin.state <= ST_PUT;
@@ -140,20 +130,16 @@ begin
                    r.state = ST_TAKE and is_valid(in_a_config_c, in_a_i));
 
   moore: process(r) is
-    variable output_m : nsl_amba.axi4_stream.master_t;
   begin
-    output_m := transfer(
+    out_o <= transfer(
       cfg => out_config_c,
-      frame => r.made,
+      samples => r.made,
+      id => id(in_a_config_c, r.taken_a),
+      user => user(in_a_config_c, r.taken_a),
+      lane_users => lane_users(in_a_config_c, r.taken_a),
+      dest => dest(in_a_config_c, r.taken_a),
       valid => r.state = ST_PUT,
-      last => is_last(in_a_config_c, r.taken_a),
-      block_start => is_block(in_a_config_c, r.taken_a),
-      error => is_error(in_a_config_c, r.taken_a));
-    output_m.id := r.taken_a.id;
-    output_m.dest := r.taken_a.dest;
-    output_m.keep := r.taken_a.keep;
-    output_m.strobe := r.taken_a.strobe;
-    out_o <= output_m;
+      last => is_last(in_a_config_c, r.taken_a));
   end process;
 
 end architecture;

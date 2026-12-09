@@ -2,54 +2,45 @@ library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 
-library nsl_amba, nsl_audio, nsl_math, nsl_simulation;
-use nsl_audio.pcm.all;
+library nsl_amba, nsl_audio, nsl_simulation, nsl_fixed_point;
+use nsl_fixed_point.fixed_point.all;
+use nsl_fixed_point.stream.all;
 use nsl_audio.pcm_stream.all;
-use nsl_math.fixed.all;
 
 entity tb is
 end entity;
 
 architecture arch of tb is
 
-  constant cfg_c : config_t := config(
+  constant format_c : q_config_t := sq(0, -7, Q_ROUND_TRUNCATE, Q_OVERFLOW_SATURATE);
+  constant gain_format_c : q_config_t := uq(1, -8);
+
+  constant cfg_c : q_stream_config_t := config(
     channels => 1,
-    sample_bits => 8,
+    format => format_c,
     sideband_bits => 2,
-    frames_per_packet => 4,
     id => 2,
     dest => 2,
-    keep => true,
     ready => true);
 
-  constant half_gain_c : ufixed(1 downto -8) := to_ufixed(0.5, 1, -8);
-  constant unity_gain_c : ufixed(1 downto -8) := to_ufixed(1.0, 1, -8);
+  signal gain_a_s, gain_b_s : q_t;
 
   signal clock_s, reset_n_s : std_ulogic;
   signal done_s : std_ulogic_vector(0 to 0);
   signal in_a_m_s, in_b_m_s, out_m_s : nsl_amba.axi4_stream.master_t;
   signal in_a_s_s, in_b_s_s, out_s_s : nsl_amba.axi4_stream.slave_t;
 
-  function sample_of(value : integer) return sample_t
+  -- A sample of this many least significant bits
+  function sample_of(value : integer) return q_t
   is
   begin
-    return to_sample(unsigned(to_signed(value, 8)), CODING_SIGNED);
+    return from_suv(format_c, std_ulogic_vector(to_signed(value, 8)));
   end function;
 
-  function frame_of(value : integer;
-                    sideband : std_ulogic_vector(1 downto 0)) return frame_t
-  is
-    variable ret : frame_t := frame_zero_c;
-  begin
-    ret(0).sample := sample_of(value);
-    ret(0).sideband(1 downto 0) := sideband;
-    return ret;
-  end function;
-
-  function number_of(value : frame_t) return integer
+  function number_of(m : nsl_amba.axi4_stream.master_t) return integer
   is
   begin
-    return to_integer(signed(value(0).sample(7 downto 0)));
+    return to_integer(signed(to_suv(format_c, sample(cfg_c, m))));
   end function;
 
   procedure put_pair(
@@ -57,8 +48,8 @@ architecture arch of tb is
     signal m_b : out nsl_amba.axi4_stream.master_t;
     signal s_a : in nsl_amba.axi4_stream.slave_t;
     signal s_b : in nsl_amba.axi4_stream.slave_t;
-    constant f_a : in frame_t;
-    constant f_b : in frame_t;
+    constant v_a, v_b : in integer;
+    constant sb_a, sb_b : in std_ulogic_vector(1 downto 0);
     constant last : in boolean;
     constant block_start : in boolean;
     constant error : in boolean;
@@ -66,10 +57,12 @@ architecture arch of tb is
     constant dest : in std_ulogic_vector(1 downto 0)) is
   begin
     wait until falling_edge(clock_s);
-    m_a <= transfer(cfg_c, f_a, id => id, dest => dest,
-                    last => last, block_start => block_start, error => error);
-    m_b <= transfer(cfg_c, f_b, id => id, dest => dest,
-                    last => last, block_start => block_start, error => error);
+    m_a <= transfer(cfg_c, sample_of(v_a), id => id, dest => dest,
+                    user => framing(block_start, error), lane_users => sb_a,
+                    last => last);
+    m_b <= transfer(cfg_c, sample_of(v_b), id => id, dest => dest,
+                    user => framing(block_start, error), lane_users => sb_b,
+                    last => last);
 
     loop
       wait until rising_edge(clock_s);
@@ -99,7 +92,8 @@ begin
     generic map(
       in_a_config_c => cfg_c,
       in_b_config_c => cfg_c,
-      out_config_c => cfg_c)
+      out_config_c => cfg_c,
+      gain_format_c => gain_format_c)
     port map(
       reset_n_i => reset_n_s,
       clock_i => clock_s,
@@ -109,11 +103,10 @@ begin
       in_b_o => in_b_s_s,
       out_o => out_m_s,
       out_i => out_s_s,
-      gain_a_i => half_gain_c,
-      gain_b_i => half_gain_c);
+      gain_a_i => gain_a_s,
+      gain_b_i => gain_b_s);
 
   main : process is
-    variable got : frame_t;
     variable observed : nsl_amba.axi4_stream.master_t;
     constant id_c : std_ulogic_vector(1 downto 0) := "10";
     constant dest_c : std_ulogic_vector(1 downto 0) := "01";
@@ -123,16 +116,12 @@ begin
     out_s_s <= accept(cfg_c, false);
     done_s <= "0";
 
-    assert cfg_c = cfg_c
-      and compatible(cfg_c, cfg_c)
-      and same_frame(cfg_c, cfg_c)
-      and same_stream(cfg_c, cfg_c)
-      report "PCM stream configuration helpers failed"
-      severity failure;
+    gain_a_s <= to_q(gain_format_c, 0.5);
+    gain_b_s <= to_q(gain_format_c, 0.5);
 
     wait until reset_n_s = '1';
     put_pair(in_a_m_s, in_b_m_s, in_a_s_s, in_b_s_s,
-             frame_of(10, "01"), frame_of(20, "10"),
+             10, 20, "01", "10",
              true, true, true, id_c, dest_c);
 
     wait until falling_edge(clock_s);
@@ -141,19 +130,54 @@ begin
       wait until rising_edge(clock_s);
       exit when is_valid(cfg_c, out_m_s);
     end loop;
-    got := frame(cfg_c, out_m_s);
     observed := out_m_s;
-    assert number_of(got) = 15
+    assert number_of(observed) = 15
       report "Mixer did not combine the two inputs"
       severity failure;
-    assert got(0).sideband(1 downto 0) = "01"
+    assert lane_user(cfg_c, observed, 0) = "01"
       and is_last(cfg_c, observed)
       and is_block(cfg_c, observed)
       and is_error(cfg_c, observed)
-      and observed.id(1 downto 0) = id_c
-      and observed.dest(1 downto 0) = dest_c
-      and observed.keep(0) = '1'
+      and id(cfg_c, observed) = id_c
+      and dest(cfg_c, observed) = dest_c
       report "Mixer did not preserve input A metadata"
+      severity failure;
+    wait until falling_edge(clock_s);
+    out_s_s <= accept(cfg_c, false);
+
+    -- The mix is exact before it is rounded once: 0.75 * 5 + 0.5 * -3
+    -- is 2.25, which the outgoing format truncates.  Rounding each
+    -- product first would give 1.
+    gain_a_s <= to_q(gain_format_c, 0.75);
+    put_pair(in_a_m_s, in_b_m_s, in_a_s_s, in_b_s_s,
+             5, -3, "00", "11",
+             false, false, false, id_c, dest_c);
+    wait until falling_edge(clock_s);
+    out_s_s <= accept(cfg_c, true);
+    loop
+      wait until rising_edge(clock_s);
+      exit when is_valid(cfg_c, out_m_s);
+    end loop;
+    assert number_of(out_m_s) = 2
+      report "Mixer gave " & integer'image(number_of(out_m_s)) & " rather than 2"
+      severity failure;
+    wait until falling_edge(clock_s);
+    out_s_s <= accept(cfg_c, false);
+
+    -- And it stops at the rail, as the outgoing format asks for
+    gain_a_s <= to_q(gain_format_c, 1.5);
+    gain_b_s <= to_q(gain_format_c, 1.5);
+    put_pair(in_a_m_s, in_b_m_s, in_a_s_s, in_b_s_s,
+             -100, -100, "00", "00",
+             false, false, false, id_c, dest_c);
+    wait until falling_edge(clock_s);
+    out_s_s <= accept(cfg_c, true);
+    loop
+      wait until rising_edge(clock_s);
+      exit when is_valid(cfg_c, out_m_s);
+    end loop;
+    assert number_of(out_m_s) = -128
+      report "Mixer gave " & integer'image(number_of(out_m_s)) & " rather than -128"
       severity failure;
 
     report "Terminating with error level: 0" severity note;

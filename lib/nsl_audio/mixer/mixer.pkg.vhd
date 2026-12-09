@@ -1,19 +1,21 @@
 library ieee;
 use ieee.std_logic_1164.all;
 
-library nsl_amba, nsl_audio, nsl_math, work;
+library nsl_amba, nsl_audio, nsl_fixed_point, work;
 
 -- Mixing blocks for framed PCM streams.
 package mixer is
 
-  -- Mixes two compatible PCM streams, taking metadata from input A.
-  -- Gains are non-negative fixed-point values supplied at run time.
+  -- Mixes two PCM streams of the same channel count, taking framing,
+  -- sideband, TID and TDEST from input A. Gains are fixed point values
+  -- of format gain_format_c supplied at run time. The mix is computed
+  -- exactly, then rounded and overflows as the outgoing format states.
   component pcm_mixer is
     generic(
-      in_a_config_c : nsl_audio.pcm_stream.config_t;
-      in_b_config_c : nsl_audio.pcm_stream.config_t;
-      out_config_c : nsl_audio.pcm_stream.config_t;
-      guard_bits_c : natural := 4
+      in_a_config_c : nsl_fixed_point.stream.q_stream_config_t;
+      in_b_config_c : nsl_fixed_point.stream.q_stream_config_t;
+      out_config_c : nsl_fixed_point.stream.q_stream_config_t;
+      gain_format_c : nsl_fixed_point.fixed_point.q_config_t
       );
     port(
       reset_n_i : in std_ulogic;
@@ -28,8 +30,8 @@ package mixer is
       out_o : out nsl_amba.axi4_stream.master_t;
       out_i : in nsl_amba.axi4_stream.slave_t;
 
-      gain_a_i : in nsl_math.fixed.ufixed;
-      gain_b_i : in nsl_math.fixed.ufixed
+      gain_a_i : in nsl_fixed_point.fixed_point.q_t;
+      gain_b_i : in nsl_fixed_point.fixed_point.q_t
       );
   end component;
 
