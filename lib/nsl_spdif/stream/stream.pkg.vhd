@@ -2,7 +2,7 @@ library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 
-library nsl_amba, nsl_audio, work;
+library nsl_amba, nsl_audio, nsl_fixed_point, work;
 
 -- Carries what an IEC 60958 link holds as frames on an AXI4-Stream, in
 -- the shape nsl_audio.pcm_stream states.
@@ -29,15 +29,15 @@ library nsl_amba, nsl_audio, work;
 -- up for a whole bit clock.
 package stream is
 
-  -- Samples with the bits IEC 60958 sends beside them.  Packets are
-  -- blocks, because that is what U and C need.
+  -- Full scale samples with the bits IEC 60958 sends beside them.
   function framed_config(
-    ready: boolean := true) return nsl_audio.pcm_stream.config_t;
+    format: nsl_fixed_point.fixed_point.q_config_t := nsl_fixed_point.fixed_point.sq(0, -23);
+    ready: boolean := true) return nsl_fixed_point.stream.q_stream_config_t;
 
   -- Samples alone, for once the bits have been taken off.
   function stream_config(
-    frames_per_packet: natural := nsl_audio.pcm.block_frame_count_c;
-    ready: boolean := true) return nsl_audio.pcm_stream.config_t;
+    format: nsl_fixed_point.fixed_point.q_config_t := nsl_fixed_point.fixed_point.sq(0, -23);
+    ready: boolean := true) return nsl_fixed_point.stream.q_stream_config_t;
 
   -- Puts a stream together out of what an unframer takes off the wire.
   --
@@ -49,9 +49,12 @@ package stream is
   -- next frame is whole is lost, overflow_o says so, and the packet it
   -- belonged to is marked when it closes.  So is a packet any frame of
   -- which arrived with its parity broken.
+  --
+  -- Twenty four bit subframe samples are rounded or padded to the
+  -- stream format.
   component spdif_stream_receiver is
     generic(
-      config_c : nsl_audio.pcm_stream.config_t
+      config_c : nsl_fixed_point.stream.q_stream_config_t
       );
     port(
       reset_n_i : in std_ulogic;
@@ -79,9 +82,12 @@ package stream is
   -- beat in hand is sent as whatever the last one held and underflow_o
   -- says so: a link clocked off its own oscillator cannot be told to
   -- wait.
+  --
+  -- Samples are rounded or padded to twenty four bit subframe samples
+  -- following the stream format.
   component spdif_stream_transmitter is
     generic(
-      config_c : nsl_audio.pcm_stream.config_t
+      config_c : nsl_fixed_point.stream.q_stream_config_t
       );
     port(
       reset_n_i : in std_ulogic;
@@ -105,24 +111,24 @@ end package stream;
 package body stream is
 
   function framed_config(
-    ready: boolean := true) return nsl_audio.pcm_stream.config_t
+    format: nsl_fixed_point.fixed_point.q_config_t := nsl_fixed_point.fixed_point.sq(0, -23);
+    ready: boolean := true) return nsl_fixed_point.stream.q_stream_config_t
   is
   begin
     return nsl_audio.metadata.framed_config(
       channels => 2,
-      sample_bits => 24,
+      format => format,
       ready => ready);
   end function;
 
   function stream_config(
-    frames_per_packet: natural := nsl_audio.pcm.block_frame_count_c;
-    ready: boolean := true) return nsl_audio.pcm_stream.config_t
+    format: nsl_fixed_point.fixed_point.q_config_t := nsl_fixed_point.fixed_point.sq(0, -23);
+    ready: boolean := true) return nsl_fixed_point.stream.q_stream_config_t
   is
   begin
     return nsl_audio.metadata.plain_config(
       channels => 2,
-      sample_bits => 24,
-      frames_per_packet => frames_per_packet,
+      format => format,
       ready => ready);
   end function;
 

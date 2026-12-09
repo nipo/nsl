@@ -2,7 +2,9 @@ library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 
-library nsl_spdif, nsl_audio, nsl_amba, nsl_data, nsl_simulation;
+library nsl_spdif, nsl_audio, nsl_amba, nsl_data, nsl_simulation, nsl_fixed_point;
+use nsl_fixed_point.fixed_point.all;
+use nsl_fixed_point.stream.all;
 use nsl_audio.pcm.all;
 use nsl_audio.pcm_stream.all;
 use nsl_audio.metadata.all;
@@ -25,7 +27,7 @@ end entity;
 
 architecture arch of tb is
 
-  constant cfg_c: config_t := nsl_spdif.stream.framed_config;
+  constant cfg_c: q_stream_config_t := nsl_spdif.stream.framed_config;
 
   signal clock_s, reset_n_s: std_ulogic;
   signal done_s: std_ulogic_vector(0 to 0);
@@ -73,19 +75,37 @@ architecture arch of tb is
     return '0';
   end function;
 
-  function pat_frame(idx: natural) return frame_t is
-    variable ret: frame_t := frame_zero_c;
+  function pat_samples(idx: natural) return q_vector is
+    variable ret: q_vector(0 to 1);
+  begin
+    for ch in ret'range
+    loop
+      ret(ch) := from_suv(cfg_c.format, std_ulogic_vector(
+        to_unsigned((idx * 4 + ch * 1000) mod 65536, width(cfg_c.format))));
+    end loop;
+    return ret;
+  end function;
+
+  function pat_sideband(idx: natural) return std_ulogic_vector is
+    variable ret: std_ulogic_vector(5 downto 0);
   begin
     for ch in 0 to 1
     loop
-      ret(ch).sample := to_sample(
-        to_unsigned((idx * 4 + ch * 1000) mod 65536, cfg_c.sample_bits),
-        cfg_c.coding);
-      ret(ch).sideband(sideband_v_c) := pat_v(ch, idx);
-      ret(ch).sideband(sideband_u_c) := pat_u(ch, idx);
-      ret(ch).sideband(sideband_c_c) := pat_c(ch, idx);
+      ret(ch * 3 + sideband_v_c) := pat_v(ch, idx);
+      ret(ch * 3 + sideband_u_c) := pat_u(ch, idx);
+      ret(ch * 3 + sideband_c_c) := pat_c(ch, idx);
     end loop;
     return ret;
+  end function;
+
+  -- Whether a beat carries what frame idx of the pattern holds
+  function is_pat(m: nsl_amba.axi4_stream.master_t; idx: natural) return boolean is
+    constant got: q_vector(0 to 1) := samples(cfg_c, m);
+    constant want: q_vector(0 to 1) := pat_samples(idx);
+  begin
+    return to_suv(cfg_c.format, got(0)) = to_suv(cfg_c.format, want(0))
+      and to_suv(cfg_c.format, got(1)) = to_suv(cfg_c.format, want(1))
+      and lane_users(cfg_c, m) = pat_sideband(idx);
   end function;
 
 begin
@@ -208,9 +228,10 @@ begin
     loop
       for i in 0 to block_frame_count_c-1
       loop
-        in_m_s <= transfer(cfg_c, pat_frame(i),
-                           last => i = block_frame_count_c-1,
-                           block_start => i = 0);
+        in_m_s <= transfer(cfg_c, pat_samples(i),
+                           user => framing(block_start => i = 0),
+                           lane_users => pat_sideband(i),
+                           last => i = block_frame_count_c-1);
 
         loop
           wait until rising_edge(clock_s);
@@ -222,7 +243,6 @@ begin
 
   -- And the same blocks out
   sink: process is
-    variable f: frame_t;
     variable i: natural;
     variable packets: natural := 0;
   begin
@@ -235,12 +255,11 @@ begin
       exit when is_block(cfg_c, out_m_s);
     end loop;
 
-    f := frame(cfg_c, out_m_s);
     i := 0;
 
     loop
       if not armed_s then
-        assert f = pat_frame(i)
+        assert is_pat(out_m_s, i)
           report "Frame " & to_string(i)
           & " did not come back off the link as it went out"
           severity failure;
@@ -269,7 +288,6 @@ begin
       end if;
 
       wait until rising_edge(clock_s) and is_taken(cfg_c, out_m_s, out_s_s);
-      f := frame(cfg_c, out_m_s);
     end loop;
   end process;
 
