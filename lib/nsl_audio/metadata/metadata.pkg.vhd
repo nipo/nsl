@@ -41,19 +41,6 @@ library nsl_amba, nsl_fixed_point, work;
 -- once and not at all on a path that only forwards.
 package metadata is
 
-  -- Samples with the bits beside them, packets cut to blocks
-  function framed_config(
-    channels: natural := 2;
-    sample_bits: natural := 24;
-    ready: boolean := true) return work.pcm_stream.config_t;
-
-  -- The same samples, with nothing beside them
-  function plain_config(
-    channels: natural := 2;
-    sample_bits: natural := 24;
-    frames_per_packet: natural := work.pcm.block_frame_count_c;
-    ready: boolean := true) return work.pcm_stream.config_t;
-
   -- Samples with the bits beside them
   function framed_config(
     channels: positive := 2;
@@ -136,37 +123,6 @@ package metadata is
 end package metadata;
 
 package body metadata is
-
-  function framed_config(
-    channels: natural := 2;
-    sample_bits: natural := 24;
-    ready: boolean := true) return work.pcm_stream.config_t
-  is
-  begin
-    return work.pcm_stream.config(
-      channels => channels,
-      sample_bits => sample_bits,
-      sideband_bits => 3,
-      coding => work.pcm.CODING_SIGNED,
-      frames_per_packet => work.pcm.block_frame_count_c,
-      ready => ready);
-  end function;
-
-  function plain_config(
-    channels: natural := 2;
-    sample_bits: natural := 24;
-    frames_per_packet: natural := work.pcm.block_frame_count_c;
-    ready: boolean := true) return work.pcm_stream.config_t
-  is
-  begin
-    return work.pcm_stream.config(
-      channels => channels,
-      sample_bits => sample_bits,
-      sideband_bits => 0,
-      coding => work.pcm.CODING_SIGNED,
-      frames_per_packet => frames_per_packet,
-      ready => ready);
-  end function;
 
   function framed_config(
     channels: positive := 2;
