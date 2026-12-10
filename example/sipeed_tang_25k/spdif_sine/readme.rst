@@ -26,7 +26,7 @@ loss/reacquisition; a drop of the reference PLL can light both LEDs.
 Each stereo frame contains 24-bit samples: a 1 kHz sine on the left
 (channel A) and a 1 kHz cosine on the right (channel B), with amplitude
 0.8 full scale. The samples come from
-``nsl_signal_generator.trigonometry.rect_cordic_scaled``;
+``nsl_signal_generator.trigonometry.rect_cordic``;
 the phase advances only when the S/PDIF transmitter accepts a frame.
 
 For checking a decoder, the U (user) block repeats the 24 ASCII bytes

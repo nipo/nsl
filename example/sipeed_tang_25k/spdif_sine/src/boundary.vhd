@@ -2,10 +2,12 @@ library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 
-library nsl_clocking, nsl_digilent, nsl_event, nsl_indication, nsl_math,
-  nsl_signal_generator, nsl_spdif, nsl_data;
-use nsl_math.fixed.all;
+library nsl_clocking, nsl_digilent, nsl_event, nsl_indication,
+  nsl_signal_generator, nsl_spdif, nsl_data, nsl_fixed_point;
 use nsl_data.bytestream.all;
+use nsl_fixed_point.fixed_point.all;
+use nsl_fixed_point.complex.all;
+use nsl_fixed_point.stream.all;
 
 -- Stereo test tone over the 4-5 pair of an Ethernet PMOD on J4.
 entity boundary is
@@ -45,10 +47,12 @@ architecture arch of boundary is
       o1 => nsl_clocking.pll.pll_output(256_000_000,
                                          routing => nsl_clocking.pll_backend.pll_routing_id("NONE")));
 
-  constant phase_step_c: ufixed(-1 downto -32)
-    := to_ufixed(real(tone_hz_c) / real(sample_hz_c), -1, -32);
-  constant scale_c: sfixed
-    := nsl_signal_generator.trigonometry.rect_cordic_init_scaled(0.8, 0, -23);
+  constant phase_c: q_stream_config_t := q_stream_config(uq(-1, -32));
+  constant phase_step_c: q_t
+    := to_q(phase_c.format, real(tone_hz_c) / real(sample_hz_c));
+  constant sample_c: q_stream_config_t := q_stream_config(sq(0, -23), lanes => 2);
+  constant scale_c: q_t
+    := nsl_signal_generator.trigonometry.rect_cordic_scale(sample_c.format, 0.8);
 
   -- Consumer, linear PCM, general category, 48 kHz, 24-bit words.
   -- The other 19 status bytes are zero.  Both channels carry the same C
@@ -65,9 +69,11 @@ architecture arch of boundary is
     reset_n_s: std_ulogic;
   signal ref_locked_board_s, audio_locked_board_s: std_ulogic;
   signal ui_tick_s, spdif_s: std_ulogic;
-  signal phase_s: ufixed(-1 downto -32);
-  signal cordic_ready_s, cordic_valid_s, tx_ready_s: std_ulogic;
-  signal cos_s, sin_s: sfixed(0 downto -23);
+  signal phase_s: q_t;
+  signal phase_m, sample_m: master_t;
+  signal phase_ss, sample_ss: slave_t;
+  signal sample_valid_s, tx_ready_s: std_ulogic;
+  signal sample_s: q_complex_t;
   signal cos_sample_s, sin_sample_s: unsigned(23 downto 0);
 
 begin
@@ -176,32 +182,38 @@ begin
   phase_accumulator: process(clock_s, reset_n_s) is
   begin
     if rising_edge(clock_s) then
-      if cordic_ready_s = '1' then
-        phase_s <= phase_s + phase_step_c;
+      if is_ready(phase_c, phase_ss) then
+        phase_s <= add(phase_c.format, phase_s, phase_step_c);
       end if;
     end if;
 
     if reset_n_s = '0' then
-      phase_s <= (others => '0');
+      phase_s <= zero(phase_c.format);
     end if;
   end process;
 
-  oscillator: nsl_signal_generator.trigonometry.rect_cordic_scaled
+  phase_m <= transfer(phase_c, phase_s);
+
+  oscillator: nsl_signal_generator.trigonometry.rect_cordic
+    generic map(
+      in_c => phase_c,
+      out_c => sample_c
+      )
     port map(
       clock_i => clock_s,
       reset_n_i => reset_n_s,
       scale_i => scale_c,
-      angle_i => phase_s,
-      ready_o => cordic_ready_s,
-      valid_i => '1',
-      x_o => cos_s,
-      y_o => sin_s,
-      valid_o => cordic_valid_s,
-      ready_i => tx_ready_s
+      in_i => phase_m,
+      in_o => phase_ss,
+      out_o => sample_m,
+      out_i => sample_ss
       );
 
-  sin_sample_s <= to_unsigned(sin_s);
-  cos_sample_s <= to_unsigned(cos_s);
+  sample_s <= complex_sample(sample_c, sample_m);
+  sample_valid_s <= '1' when is_valid(sample_c, sample_m) else '0';
+  sample_ss <= accept(sample_c, tx_ready_s = '1');
+  sin_sample_s <= unsigned(to_suv(sample_c.format, sample_s.im));
+  cos_sample_s <= unsigned(to_suv(sample_c.format, sample_s.re));
 
   transmitter: nsl_spdif.transceiver.spdif_tx
     port map(
@@ -212,7 +224,7 @@ begin
       block_user_i => user_c,
       block_channel_status_i => status_c,
       ready_o => tx_ready_s,
-      valid_i => cordic_valid_s,
+      valid_i => sample_valid_s,
       a_i.aux => sin_sample_s(3 downto 0),
       a_i.audio => sin_sample_s(23 downto 4),
       a_i.valid => '1',

@@ -10,7 +10,9 @@ root:
     - nsl_event.tick
     - nsl_indication.activity
     - nsl_signal_generator.trigonometry
-    - nsl_math.fixed
+    - nsl_fixed_point.fixed_point
+    - nsl_fixed_point.complex
+    - nsl_fixed_point.stream
     - nsl_spdif.transceiver
     - nsl_data.bytestream
     - nsl_digilent.pmod
