@@ -298,6 +298,9 @@ projects:
   - name: dsp_delay_line
     path: dsp/delay_line
     tags: [ghdl, yavs, simulation]
+  - name: dsp_rc_filter
+    path: dsp/rc_filter
+    tags: [ghdl, yavs, simulation]
   - name: dsp_fir_decimator
     path: dsp/fir_decimator
     tags: [ghdl, yavs, simulation]
