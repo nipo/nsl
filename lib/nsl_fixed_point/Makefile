@@ -1,7 +1,7 @@
 packages += fixed_point
 packages += serialization
-packages += stream
 packages += complex
+packages += stream
 packages += rom
 packages += ram
 packages += fifo

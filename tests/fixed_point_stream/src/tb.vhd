@@ -4,6 +4,7 @@ use ieee.numeric_std.all;
 
 library nsl_fixed_point, nsl_amba, nsl_data, nsl_simulation;
 use nsl_fixed_point.fixed_point.all;
+use nsl_fixed_point.complex.all;
 use nsl_fixed_point.serialization.all;
 use nsl_fixed_point.stream.all;
 use nsl_data.bytestream.all;
@@ -154,10 +155,24 @@ begin
       check("single lane sideband", lane_user(q_stream_config(format => c, lane_user => 3), m, 0) = "101");
     end procedure;
 
+    procedure check_complex is
+      constant c : q_config_t := sq(3, -4);
+      constant s : q_stream_config_t := q_stream_config(format => c, lanes => 2);
+      constant v : q_complex_t := to_complex(c, 1.25, -2.5);
+      variable m : master_t;
+    begin
+      m := transfer(s, v);
+      check_q("complex lane 0", c, sample(s, m, 0), v.re);
+      check_q("complex lane 1", c, sample(s, m, 1), v.im);
+      check_q("complex real part", c, complex_sample(s, m).re, v.re);
+      check_q("complex imaginary part", c, complex_sample(s, m).im, v.im);
+    end procedure;
+
   begin
     check_config;
     check_beats;
     check_single_lane;
+    check_complex;
 
     log_info("All stream checks passed");
     terminate(0);

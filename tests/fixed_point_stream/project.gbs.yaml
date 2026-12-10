@@ -5,6 +5,7 @@ root:
   deps:
     - nsl_fixed_point.fixed_point
     - nsl_fixed_point.serialization
+    - nsl_fixed_point.complex
     - nsl_fixed_point.stream
     - nsl_amba.axi4_stream
     - nsl_data.bytestream

@@ -6,6 +6,7 @@ library nsl_amba, nsl_data, nsl_fixed_point;
 use nsl_data.bytestream.all;
 use nsl_data.endian.all;
 use nsl_fixed_point.fixed_point.all;
+use nsl_fixed_point.complex.all;
 use nsl_fixed_point.serialization.all;
 
 -- Fixed point samples over AXI4-Stream.
@@ -20,6 +21,9 @@ use nsl_fixed_point.serialization.all;
 -- l at TUSER(user + (l+1) * lane_user - 1 downto user + l * lane_user).
 --
 -- TID, TDEST and TLAST are optional and carried as is.
+--
+-- A complex sample takes two lanes, real part in lane 0, imaginary
+-- part in lane 1.
 --
 -- Wire-level signals are plain nsl_amba.axi4_stream records, so any
 -- AXI4-Stream component operates on such a stream unchanged. This
@@ -106,6 +110,17 @@ package stream is
   -- For single lane streams
   function transfer(cfg: q_stream_config_t;
                     sample: q_t;
+                    id: std_ulogic_vector := na_suv;
+                    user: std_ulogic_vector := na_suv;
+                    lane_users: std_ulogic_vector := na_suv;
+                    dest: std_ulogic_vector := na_suv;
+                    valid: boolean := true;
+                    last: boolean := false) return master_t;
+
+  -- For complex samples, cfg must have two lanes
+  function complex_sample(cfg: q_stream_config_t; m: master_t) return q_complex_t;
+  function transfer(cfg: q_stream_config_t;
+                    sample: q_complex_t;
                     id: std_ulogic_vector := na_suv;
                     user: std_ulogic_vector := na_suv;
                     lane_users: std_ulogic_vector := na_suv;
@@ -329,6 +344,34 @@ package body stream is
     constant one: q_vector(0 to 0) := (0 => sample);
   begin
     return transfer(cfg, one, id, user, lane_users, dest, valid, last);
+  end function;
+
+  function complex_sample(cfg: q_stream_config_t; m: master_t) return q_complex_t
+  is
+  begin
+    assert cfg.lanes = 2
+      report "complex_sample: a stream of " & integer'image(cfg.lanes)
+      & " lanes does not carry complex samples"
+      severity failure;
+    return to_complex(sample(cfg, m, 0), sample(cfg, m, 1));
+  end function;
+
+  function transfer(cfg: q_stream_config_t;
+                    sample: q_complex_t;
+                    id: std_ulogic_vector := na_suv;
+                    user: std_ulogic_vector := na_suv;
+                    lane_users: std_ulogic_vector := na_suv;
+                    dest: std_ulogic_vector := na_suv;
+                    valid: boolean := true;
+                    last: boolean := false) return master_t
+  is
+    constant one: q_complex_vector(0 to 0) := (0 => sample);
+  begin
+    assert cfg.lanes = 2
+      report "transfer: a stream of " & integer'image(cfg.lanes)
+      & " lanes does not carry complex samples"
+      severity failure;
+    return transfer(cfg, interleaved(one), id, user, lane_users, dest, valid, last);
   end function;
 
   function transfer_defaults(cfg: q_stream_config_t) return master_t
