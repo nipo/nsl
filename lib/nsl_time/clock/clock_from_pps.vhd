@@ -3,7 +3,7 @@ use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 use ieee.math_real.all;
 
-library work, nsl_math, nsl_event, nsl_dsp, nsl_data;
+library work, nsl_math, nsl_event, nsl_dsp, nsl_data, nsl_fixed_point;
 use work.timestamp.all;
 use nsl_math.fixed.all;
 use nsl_math.arith.all;
@@ -71,6 +71,12 @@ architecture beh of clock_from_pps is
   constant smear_denom_u_s : unsigned := to_unsigned_auto(integer(real(clock_nominal_hz_c) / period_ns_c));
   constant smear_denom_c : ufixed := to_ufixed_auto(real(clock_nominal_hz_c) / period_ns_c, smear_denom_u_s'length);
   signal smear_tick_s: std_ulogic;
+
+  constant smear_num_c : nsl_fixed_point.fixed_point.q_config_t
+    := nsl_fixed_point.fixed_point.uq(smear_num_s'left, smear_num_s'right);
+  constant smear_stream_c : nsl_fixed_point.stream.q_stream_config_t
+    := nsl_fixed_point.stream.q_stream_config(smear_num_c, ready => false);
+  signal smear_num_m_s, smear_num_lp_m_s : nsl_fixed_point.stream.master_t;
 
   attribute mark_debug of smear_tick_s, smear_num_s, smear_num_lp_s: signal is "TRUE";
 
@@ -163,17 +169,26 @@ begin
 
   smear_num_s <= ufixed(r.cycle_to_smear);
 
-  lp: nsl_dsp.rc.rc_ufixed
+  smear_num_m_s <= nsl_fixed_point.stream.transfer(
+    smear_stream_c, nsl_fixed_point.fixed_point.to_q(smear_num_c, smear_num_s),
+    valid => r.smear_updated = '1');
+
+  lp: nsl_dsp.rc.rc_filter
     generic map(
-      tau_c => 7
+      in_c => smear_stream_c,
+      out_c => smear_stream_c,
+      smoothing_l2_c => 3
       )
     port map(
       clock_i => clock_i,
       reset_n_i => reset_n_i,
-      valid_i => r.smear_updated,
-      in_i => smear_num_s,
-      out_o => smear_num_lp_s
+      in_i => smear_num_m_s,
+      in_o => open,
+      out_o => smear_num_lp_m_s
       );
+
+  smear_num_lp_s <= nsl_fixed_point.fixed_point.to_ufixed(
+    smear_num_c, nsl_fixed_point.stream.sample(smear_stream_c, smear_num_lp_m_s));
 
   assert false
     report
