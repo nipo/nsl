@@ -10,7 +10,7 @@ use nsl_data.cbor.all;
 
 entity axi4stream_cbor_i2c_controller is
     generic(
-        clock_i_hz_c    : natural range 0 to 100000000;
+        clock_i_hz_c    : natural;
         target_scl_hz_c : natural range 0 to 400000 := 400000;
         -- Number of SCL half-cycles a device may stretch the clock (or
         -- otherwise hold a line) before the current command is aborted.
@@ -36,6 +36,8 @@ architecture beh of axi4stream_cbor_i2c_controller is
     constant cbr_hdr_max_size_c    : natural := 4;
     constant buffer_cfg_c          : nsl_amba.axi4_stream.buffer_config_t := nsl_amba.axi4_stream.buffer_config(stream_config_c, cbr_hdr_max_size_c);
     constant clock_cycles_per_us_c : natural := clock_i_hz_c / 1000000;
+    -- Longest timeout a command may set: 1000000 us
+    constant timeout_max_c         : natural := 1000000 * clock_cycles_per_us_c;
     -- 64 SCL half-cycles, bounds the wait for a free bus on start
     constant start_timeout_c       : natural := 64 * (clock_i_hz_c / target_scl_hz_c);
 
@@ -132,8 +134,7 @@ architecture beh of axi4stream_cbor_i2c_controller is
         encoded       : nsl_amba.axi4_stream.buffer_t;
         last          : boolean;
         
-        timeout       : natural range 0 to 2**27-1; -- max possible value is 1000000 us ->
-                                                    -- at 100MHz it would be 100000000 cycles
+        timeout       : natural range 0 to timeout_max_c;
         start_timeout : natural range 0 to start_timeout_c;
     end record;
 
