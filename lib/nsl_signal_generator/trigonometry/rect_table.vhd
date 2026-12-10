@@ -1,242 +1,149 @@
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
-use ieee.math_real.all;
 
-library nsl_math, nsl_data, nsl_memory;
-use nsl_math.fixed.all;
-use nsl_math.real_ext.all;
+library nsl_math, nsl_fixed_point, nsl_signal_generator;
+use nsl_fixed_point.fixed_point.all;
+use nsl_fixed_point.complex.all;
+use nsl_fixed_point.stream.all;
 
 entity rect_table is
   generic(
+    in_c : nsl_fixed_point.stream.q_stream_config_t;
+    out_c : nsl_fixed_point.stream.q_stream_config_t;
     scale_c : real := 1.0
     );
   port (
     clock_i: in std_ulogic;
     reset_n_i : in std_ulogic;
 
-    angle_i : in ufixed;
-    ready_o : out std_ulogic;
-    valid_i : in std_ulogic;
+    in_i : in nsl_fixed_point.stream.master_t;
+    in_o : out nsl_fixed_point.stream.slave_t;
 
-    x_o : out sfixed;
-    y_o : out sfixed;
-    valid_o : out std_ulogic;
-    ready_i : in std_ulogic
+    out_o : out nsl_fixed_point.stream.master_t;
+    out_i : in nsl_fixed_point.stream.slave_t := nsl_fixed_point.stream.accept(out_c, true)
     );
-end rect_table;
+end entity;
 
 architecture beh of rect_table is
 
-  type state_t is (
-    ST_RESET,
-    ST_IDLE,
-    ST_PREPARE,
-    ST_READ,
-    ST_OPP,
-    ST_RESP
-    );
+  constant angle_c : q_config_t := nsl_signal_generator.sinus.turn_config(in_c.format);
+  constant angle_w_c : integer := -angle_c.lsb;
+  -- Angle bits: half turn, quarter turn, then the table address
+  subtype address_t is unsigned(angle_w_c - 3 downto 0);
+  constant y_c : q_config_t := out_c.format;
+  constant magnitude_c : q_config_t := q_config(
+    y_c.msb - 1, y_c.lsb, false, y_c.round, Q_OVERFLOW_SATURATE);
 
-  subtype angle_t is ufixed(angle_i'range);
-  subtype address_t is unsigned(-angle_i'right - 3 downto 0);
-  
   type regs_t is
   record
-    state : state_t;
-    angle : ufixed(-1 downto angle_i'right);
-    x_address, y_address : address_t;
-    x_aopp, y_aopp : boolean;
-    x_opp, y_opp : boolean;
-    x : sfixed(x_o'range);
-    y : sfixed(y_o'range);
+    a_valid, b_valid, y_valid : boolean;
+    a_re_address, a_im_address : address_t;
+    a_re_negate, a_im_negate, b_re_negate, b_im_negate : boolean;
+    y : q_complex_t;
   end record;
 
-  -- Little trick: Store cos(x) for x in [0 .. π/2). This way, when we
-  -- have an overflow on addresses, value is expected to be 0, and we
-  -- do not have to store a specific constant.  This is particularily
-  -- useful when scale is not 1.0 exactly.
-  function fourth_cos(ar: integer; scale : real)
-    return real_vector
+  signal r, rin : regs_t;
+  signal enable_s : boolean;
+  signal read_s : std_ulogic;
+  signal re_magnitude_s, im_magnitude_s : q_t;
+
+  function signed_part(negate : boolean; magnitude : q_t) return q_t
   is
-    variable turns_r : real;
-    variable ret : real_vector(0 to (2 ** (-ar-2)) - 1);
   begin
-    each_angle: for i in ret'range
-    loop
-      turns_r := real(i) * (2.0 ** ar);
-      ret(i) := cos(turns_r * math_2_pi) * scale;
-    end loop;
-    return ret;
+    if negate then
+      return neg(y_c, magnitude_c, magnitude);
+    end if;
+    return resize(y_c, magnitude_c, magnitude);
   end function;
 
-  signal r, rin: regs_t;
-  signal s_read : std_ulogic;
-  constant xyl : integer := nsl_math.arith.max(x_o'left, y_o'left);
-  constant xyr : integer := nsl_math.arith.min(x_o'right, y_o'right);
-  signal x_uvalue, y_uvalue : ufixed(xyl-1 downto xyr);
-  signal x_svalue, y_svalue : sfixed(xyl downto xyr);
-  
 begin
 
-  assert angle_i'left >= -1
-    report "angle_i'left must be >= -1"
+  assert in_c.lanes = 1
+    report "rect_table: angle stream must have a single lane"
+    severity failure;
+  assert out_c.lanes = 2
+    report "rect_table: result stream must have two lanes"
+    severity failure;
+  assert in_c.stream.has_ready or not out_c.stream.has_ready
+    report "rect_table: an input stream without ready needs an output stream without ready"
+    severity failure;
+  assert in_c.format.msb >= -1 and in_c.format.lsb <= -3
+    report "rect_table: angle must span from 2^-1 to 2^-3 at least"
+    severity failure;
+  assert y_c.is_signed
+    report "rect_table: result must be signed"
     severity failure;
 
-  assert angle_i'right <= -4
-    report "angle_i'right must be <= -4, or this component is useless"
-    severity failure;
-  
-  regs: process(clock_i, reset_n_i)
+  regs: process(clock_i, reset_n_i) is
   begin
     if rising_edge(clock_i) then
       r <= rin;
     end if;
     if reset_n_i = '0' then
-      r.state <= ST_RESET;
+      r.a_valid <= false;
+      r.b_valid <= false;
+      r.y_valid <= false;
     end if;
   end process;
 
-  x_svalue <= sfixed("0" & x_uvalue);
-  y_svalue <= sfixed("0" & y_uvalue);
-  
-  transition: process(r, valid_i, ready_i, angle_i, x_svalue, y_svalue)
-    variable x_aopp, y_aopp: boolean;
-    variable angle_addr : address_t;
+  enable_s <= not r.y_valid or is_ready(out_c, out_i);
+
+  transition: process(r, in_i, enable_s, re_magnitude_s, im_magnitude_s) is
+    variable bits : std_ulogic_vector(angle_w_c - 1 downto 0);
+    variable address : address_t;
   begin
     rin <= r;
 
-    angle_addr := unsigned(to_suv(r.angle(-3 downto r.angle'right)));
-    x_aopp := false;
-    y_aopp := false;
-    
-    case r.state is
-      when ST_RESET =>
-        rin.state <= ST_IDLE;
-
-      when ST_IDLE =>
-        if valid_i = '1' then
-          rin.state <= ST_PREPARE;
-          rin.angle <= angle_i(-1 downto angle_i'right);
-        end if;
-
-      when ST_PREPARE =>
-        rin.x_opp <= false;
-        rin.y_opp <= false;
-        rin.state <= ST_READ;
-
-        if r.angle(-1) = '0' then
-          if r.angle(-2) = '0' then
-            -- angle between 0 and π/2,
-            -- x is direct table lookup
-            -- y is opposed table lookup
-            y_aopp := true;
-          else
-            -- angle between π/2 and π,
-            -- -x is opposed table lookup
-            -- y is direct table lookup
-            x_aopp := true;
-            rin.x_opp <= true;
-          end if;
+    if enable_s then
+      rin.a_valid <= is_valid(in_c, in_i);
+      if is_valid(in_c, in_i) then
+        bits := to_suv(angle_c, resize(angle_c, in_c.format, sample(in_c, in_i)));
+        address := unsigned(bits(address_t'range));
+        -- cos(a) is sin(a + 1/4), a quadrant ahead
+        if bits(angle_w_c - 2) = '1' then
+          rin.a_im_address <= not address;
+          rin.a_re_address <= address;
         else
-          if r.angle(-2) = '0' then
-            -- angle between π and 3π/4,
-            -- -x is direct table lookup
-            -- -y is opposed table lookup
-            y_aopp := true;
-            rin.x_opp <= true;
-            rin.y_opp <= true;
-          else
-            -- angle between 3π/4 and 2π,
-            -- x is opposed table lookup
-            -- -y is direct table lookup
-            x_aopp := true;
-            rin.y_opp <= true;
-          end if;
+          rin.a_im_address <= address;
+          rin.a_re_address <= not address;
         end if;
+        rin.a_im_negate <= bits(angle_w_c - 1) = '1';
+        rin.a_re_negate <= bits(angle_w_c - 1) /= bits(angle_w_c - 2);
+      end if;
 
-        rin.x_aopp <= x_aopp;
-        rin.y_aopp <= y_aopp;
+      rin.b_valid <= r.a_valid;
+      rin.b_re_negate <= r.a_re_negate;
+      rin.b_im_negate <= r.a_im_negate;
 
-        if x_aopp then
-          rin.x_address <= not angle_addr + 1;
-        else
-          rin.x_address <= angle_addr;
-        end if;
-
-        if y_aopp then
-          rin.y_address <= not angle_addr + 1;
-        else
-          rin.y_address <= angle_addr;
-        end if;
-
-      when ST_READ =>
-        rin.state <= ST_OPP;
-
-      when ST_OPP =>
-        if r.x_aopp and r.x_address = 0 then
-          rin.x <= (others => '0');
-        elsif r.x_opp then
-          rin.x <= resize_saturate(-x_svalue, rin.x'left, rin.x'right);
-        else
-          rin.x <= resize_saturate(x_svalue, rin.x'left, rin.x'right);
-        end if;
-
-        if r.y_aopp and r.y_address = 0 then
-          rin.y <= (others => '0');
-        elsif r.y_opp then
-          rin.y <= resize_saturate(-y_svalue, rin.y'left, rin.y'right);
-        else
-          rin.y <= resize_saturate(y_svalue, rin.y'left, rin.y'right);
-        end if;
-
-        rin.state <= ST_RESP;
-
-      when ST_RESP =>
-        if ready_i = '1' then
-          rin.state <= ST_IDLE;
-        end if;
-    end case;
+      rin.y_valid <= r.b_valid;
+      if r.b_valid then
+        rin.y <= to_complex(signed_part(r.b_re_negate, re_magnitude_s),
+                            signed_part(r.b_im_negate, im_magnitude_s));
+      end if;
+    end if;
   end process;
 
-  moore: process(r)
-  begin
-    valid_o <= '0';
-    ready_o <= '0';
-    s_read <= '0';
+  read_s <= '1' when enable_s and r.a_valid else '0';
 
-    x_o <= r.x;
-    y_o <= r.y;
-
-    case r.state is
-      when ST_IDLE =>
-        ready_o <= '1';
-
-      when ST_RESP =>
-        valid_o <= '1';
-
-      when ST_READ =>
-        s_read <= '1';
-
-      when others =>
-        null;
-    end case;
-  end process;
-
-  cos_table: nsl_memory.rom_fixed.rom_ufixed_2p
+  storage: nsl_fixed_point.rom.q_rom_2p
     generic map(
-      values_c => fourth_cos(angle_i'right, scale_c)
+      format_c => magnitude_c,
+      values_c => nsl_signal_generator.sinus.quarter_sinus(address_t'length, scale_c)
       )
     port map(
       clock_i => clock_i,
-      reset_n_i => reset_n_i,
 
-      a_read_i => s_read,
-      a_address_i => r.x_address,
-      a_value_o => x_uvalue,
-      
-      b_read_i => s_read,
-      b_address_i => r.y_address,
-      b_value_o => y_uvalue
+      a_read_i => read_s,
+      a_address_i => r.a_re_address,
+      a_value_o => re_magnitude_s,
+
+      b_read_i => read_s,
+      b_address_i => r.a_im_address,
+      b_value_o => im_magnitude_s
       );
+
+  in_o <= accept(in_c, enable_s);
+  out_o <= transfer(out_c, r.y, valid => r.y_valid);
 
 end architecture;

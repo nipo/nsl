@@ -655,6 +655,9 @@ projects:
   - name: sinus
     path: sinus
     tags: [ghdl, yavs, simulation]
+  - name: rect
+    path: rect
+    tags: [ghdl, yavs, simulation]
   - name: ram_auto
     path: ram_auto
     tags: [ghdl, yavs, simulation]
