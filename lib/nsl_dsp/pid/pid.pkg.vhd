@@ -1,89 +1,101 @@
 library ieee;
 use ieee.std_logic_1164.all;
-use ieee.numeric_std.all;
 
-library nsl_math;
-use nsl_math.fixed.all;
+library nsl_fixed_point;
 
 package pid is
 
-  -- Pipelined PID controller on the error e = set_point - measure:
-  --   control = kp*e + ki*sum(e) + kd*(e - e_previous)
+  -- PID controller on the error e = set_point_i - measure, one control
+  -- sample per measure sample taken from in_i:
   --
-  -- Each valid_i pulse is one sample; the sample period is folded
-  -- into the gains, there is no dt input.  The pipeline accepts a
-  -- sample every cycle and pulses changed_o with the matching
-  -- control_o six cycles later.
+  --   control = kp * e + ki * sum(e) + kd * (e - e_previous)
   --
-  -- Anti-windup: with control_min_i/control_max_i given (both or
-  -- neither), the integrator clamps to the output window -- it
-  -- accumulates post-gain, so the limits apply directly whatever the
-  -- gains -- and the output clamps to the same window; residual
-  -- overshoot of the pre-clamp sum is bounded to one P+D
-  -- contribution.  Without limits, the integrator saturates ni_c
-  -- bits above the ki product and the output saturates at the range
-  -- of control_o.  The derivative acts on the error, so a set point
-  -- step kicks it.
+  -- The sample period is folded into the gains. Set point, gains and
+  -- control limits are levels read as samples go through the
+  -- pipeline: a change applies within its latency. A term is left out
+  -- by leaving its gain port open, which reads as zero.
   --
-  -- Every sfixed input takes its range from what is bound to it, so
-  -- an absent term is passed as nasf rather than left open: a port
-  -- default cannot carry the range the instance gives the port, and
-  -- simulators that elaborate statically reject one that does not.
-  -- Passing nasf for ki_i or kd_i removes the branch: the controller
-  -- degrades to PD, PI or P.
-  component pid_sfixed is
+  -- The integrator accumulates ki * e, so it is in control units: it
+  -- is clamped to [control_min_i, control_max_i], and so is the
+  -- control output. By default, the window is the whole range of
+  -- out_c's format. The derivative acts on the error, so a set point
+  -- step kicks it, as does the first sample after reset since the
+  -- previous error resets to zero.
+  --
+  -- Arithmetic is exact up to the result, which is brought into out_c's
+  -- format following its rounding policy.
+  --
+  -- set_point_i has in_c's format, control limits have out_c's
+  -- format. Streams have a single lane and carry no sideband. The
+  -- pipeline takes a sample every cycle and stalls under backpressure.
+  -- An input stream without ready requires an output stream without
+  -- ready.
+  component pid_controller is
     generic(
-      ni_c: positive := 8
+      in_c : nsl_fixed_point.stream.q_stream_config_t;
+      out_c : nsl_fixed_point.stream.q_stream_config_t;
+      kp_c : nsl_fixed_point.fixed_point.q_config_t;
+      ki_c : nsl_fixed_point.fixed_point.q_config_t := nsl_fixed_point.fixed_point.sq(0, 0);
+      kd_c : nsl_fixed_point.fixed_point.q_config_t := nsl_fixed_point.fixed_point.sq(0, 0)
       );
     port(
       clock_i: in std_ulogic;
       reset_n_i : in std_ulogic;
 
-      -- One sample per pulse.
-      valid_i: in std_ulogic := '1';
-      -- Must be of the same range.
-      set_point_i: in sfixed;
-      measure_i: in sfixed;
+      set_point_i : in nsl_fixed_point.fixed_point.q_t
+        := nsl_fixed_point.fixed_point.zero(in_c.format);
 
-      kp_i: in sfixed;
-      ki_i: in sfixed;
-      kd_i: in sfixed;
+      kp_i : in nsl_fixed_point.fixed_point.q_t;
+      ki_i : in nsl_fixed_point.fixed_point.q_t
+        := nsl_fixed_point.fixed_point.zero(ki_c);
+      kd_i : in nsl_fixed_point.fixed_point.q_t
+        := nsl_fixed_point.fixed_point.zero(kd_c);
 
-      -- Runtime output window, applied to the integrator and the
-      -- output.  Give both or neither.
-      control_min_i: in sfixed;
-      control_max_i: in sfixed;
+      control_min_i : in nsl_fixed_point.fixed_point.q_t
+        := nsl_fixed_point.fixed_point.lowest(out_c.format);
+      control_max_i : in nsl_fixed_point.fixed_point.q_t
+        := nsl_fixed_point.fixed_point.highest(out_c.format);
 
-      changed_o: out std_ulogic;
-      control_o : out sfixed
+      in_i : in nsl_fixed_point.stream.master_t;
+      in_o : out nsl_fixed_point.stream.slave_t;
+
+      out_o : out nsl_fixed_point.stream.master_t;
+      out_i : in nsl_fixed_point.stream.slave_t := nsl_fixed_point.stream.accept(out_c, true)
       );
   end component;
 
-  -- Pipelined PD-D2 controller on the error e = set_point - measure:
-  --   control = kp*e + kd*(e - e_prev) + kd2*(e - 2*e_prev + e_prev2)
+  -- PD-D2 controller on the error e = set_point_i - measure:
   --
-  -- Same conventions as pid_sfixed: gains fold the sample period in,
-  -- one sample per valid_i pulse, changed_o pulses with the matching
-  -- control_o eight cycles later.  A null-range set_point_i means a
-  -- constant zero set point.
-  component pdd2_sfixed is
+  --   control = kp * e + kd * (e - e_1) + kd2 * (e - 2 * e_1 + e_2)
+  --
+  -- where e_1 and e_2 are the previous errors, zero after reset. Same
+  -- conventions as pid_controller otherwise, without control limits:
+  -- the result takes out_c's format following its policies.
+  component pdd2_controller is
+    generic(
+      in_c : nsl_fixed_point.stream.q_stream_config_t;
+      out_c : nsl_fixed_point.stream.q_stream_config_t;
+      kp_c : nsl_fixed_point.fixed_point.q_config_t;
+      kd_c : nsl_fixed_point.fixed_point.q_config_t;
+      kd2_c : nsl_fixed_point.fixed_point.q_config_t
+      );
     port(
       clock_i: in std_ulogic;
       reset_n_i : in std_ulogic;
 
-      -- One sample per pulse.
-      valid_i: in std_ulogic;
-      -- Must be of the same range, or set_point_i null for zero.
-      set_point_i: in sfixed;
-      measure_i: in sfixed;
+      set_point_i : in nsl_fixed_point.fixed_point.q_t
+        := nsl_fixed_point.fixed_point.zero(in_c.format);
 
-      kp_i: in sfixed;
-      kd_i: in sfixed;
-      kd2_i: in sfixed;
+      kp_i : in nsl_fixed_point.fixed_point.q_t;
+      kd_i : in nsl_fixed_point.fixed_point.q_t;
+      kd2_i : in nsl_fixed_point.fixed_point.q_t;
 
-      changed_o: out std_ulogic;
-      control_o : out sfixed
+      in_i : in nsl_fixed_point.stream.master_t;
+      in_o : out nsl_fixed_point.stream.slave_t;
+
+      out_o : out nsl_fixed_point.stream.master_t;
+      out_i : in nsl_fixed_point.stream.slave_t := nsl_fixed_point.stream.accept(out_c, true)
       );
   end component;
-  
+
 end package pid;

@@ -3,10 +3,10 @@ name: dsp_pid
 root:
   name: top
   deps:
-    - nsl_math.fixed
     - nsl_dsp.pid
-    - nsl_simulation.control
-    - nsl_simulation.logging
+    - nsl_fixed_point.fixed_point
+    - nsl_fixed_point.stream
+    - nsl_simulation.driver
   sources:
     - file_type: vhdl
       files:
