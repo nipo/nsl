@@ -1,181 +1,214 @@
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
-use ieee.math_real.all;
 
-library nsl_math, nsl_data, nsl_memory;
-use nsl_math.fixed.all;
-use nsl_math.real_ext.all;
+library nsl_math, nsl_fixed_point, nsl_signal_generator;
+use nsl_fixed_point.fixed_point.all;
+use nsl_fixed_point.stream.all;
 
 entity sinus_stream_table_interpolated is
   generic (
-    lookup_bits_c : integer := 9;
-    table_bits_c : integer := 9;
-    scale_c : real := 1.0
+    in_c : nsl_fixed_point.stream.q_stream_config_t;
+    out_c : nsl_fixed_point.stream.q_stream_config_t;
+    scale_c : real := 1.0;
+    lookup_bits_c : positive := 9;
+    table_bits_c : positive := 16
     );
   port (
     clock_i: in std_ulogic;
     reset_n_i : in std_ulogic;
 
-    angle_i : in ufixed;
-    value_o : out sfixed
+    in_i : in nsl_fixed_point.stream.master_t;
+    in_o : out nsl_fixed_point.stream.slave_t;
+
+    out_o : out nsl_fixed_point.stream.master_t;
+    out_i : in nsl_fixed_point.stream.slave_t := nsl_fixed_point.stream.accept(out_c, true)
     );
-end sinus_stream_table_interpolated;
+end entity;
 
 architecture beh of sinus_stream_table_interpolated is
 
-  subtype full_address_t is unsigned(nsl_math.arith.min(lookup_bits_c+2, angle_i'length)-1 downto 0);
-  subtype table_address_t is unsigned(full_address_t'length-3 downto 0);
-  subtype table_value_t is ufixed(value_o'left-1 downto value_o'left-1-table_bits_c+1);
-  subtype inverted_value_t is sfixed(value_o'left downto value_o'left-1-table_bits_c+1);
-  subtype scaled_value_t is sfixed(value_o'left downto value_o'right-1);
-  subtype inter_amount_t is ufixed(0 downto -angle_i'length + full_address_t'length);
+  constant y_c : q_config_t := out_c.format;
+  constant x_c : q_config_t := nsl_signal_generator.sinus.turn_config(in_c.format);
+  -- Table entries cover a full turn with 2 ** step_l2_c steps, entry k
+  -- being the sinus at (k + 1/2) steps.
+  constant step_l2_c : positive := lookup_bits_c + 2;
+  -- Angle where interpolation starts: x + lsb / 2 - step / 2, in
+  -- steps, as an entry k and a fraction f.
+  constant e_c : q_config_t := q_config(
+    -1, nsl_math.arith.min(x_c.lsb - 1, -step_l2_c - 1), false,
+    Q_ROUND_TRUNCATE, Q_OVERFLOW_WRAP);
+  constant e_offset_c : real := 2.0 ** (x_c.lsb - 1) - 2.0 ** (-step_l2_c - 1);
+  constant f_c : q_config_t := q_config(-1, e_c.lsb + step_l2_c, false,
+                                        Q_ROUND_TRUNCATE, Q_OVERFLOW_WRAP);
+  subtype entry_t is unsigned(step_l2_c - 1 downto 0);
+  subtype address_t is unsigned(lookup_bits_c - 1 downto 0);
 
-  constant scaled_lsb_c : scaled_value_t := to_sfixed(2.0 ** scaled_value_t'right, scaled_value_t'left, scaled_value_t'right);
-  constant scale_one_c : inter_amount_t := to_ufixed(1.0, inter_amount_t'left, inter_amount_t'right);
-  
-  -- Only store sinus for input values in (0 .. 0.25) angle range (0
-  -- to π/2) with a half-bit skew. It avoids phase noise on folding.
-  function table_precalc(aw: integer)
-    return real_vector
+  constant magnitude_c : q_config_t := q_config(
+    y_c.msb - 1, y_c.msb - table_bits_c, false, y_c.round, Q_OVERFLOW_SATURATE);
+  -- Arithmetic below is exact
+  constant point_c : q_config_t := q_config(
+    y_c.msb, magnitude_c.lsb, true, Q_ROUND_TRUNCATE, Q_OVERFLOW_WRAP);
+  constant d_c : q_config_t := with_overflow(sub_config(point_c, point_c), Q_OVERFLOW_WRAP);
+  constant p_c : q_config_t := with_overflow(mul_config(d_c, f_c), Q_OVERFLOW_WRAP);
+  constant sum_c : q_config_t := with_overflow(add_config(point_c, p_c), Q_OVERFLOW_WRAP);
+
+  function wrap_offset return real
   is
-    variable ret : real_vector(0 to (2 ** aw)-1);
   begin
-    each_angle: for i in ret'range
-    loop
-      ret(i) := sin((real(i) + 0.5) / real(2 ** aw) * MATH_PI_OVER_2) * scale_c;
-    end loop;
-
-    return ret;
+    if e_offset_c < 0.0 then
+      return e_offset_c + 1.0;
+    end if;
+    return e_offset_c;
   end function;
 
   type regs_t is
   record
-    s0_angle : full_address_t;
-    s0_b_inter : inter_amount_t;
-    s0_a_index : table_address_t;
-    s0_a_value_invert : boolean;
-    s0_a_index_invert : boolean;
-
-    s1_b_inter : inter_amount_t;
-    s1_a_index : table_address_t;
-    s1_a_value_invert : boolean;
-    s1_b_angle : full_address_t;
-
-    s2_b_inter : inter_amount_t;
-    s2_b_index : table_address_t;
-    s2_a_value_invert : boolean;
-    s2_b_value_invert : boolean;
-    
-    s3_a_inter : inter_amount_t;
-    s3_a_value : inverted_value_t;
-    s3_b_inter : inter_amount_t;
-    s3_b_value_invert : boolean;
-    
-    s4_a_scaled : scaled_value_t;
-    s4_b_value : inverted_value_t;
-    s4_b_inter : inter_amount_t;
-
-    s5_a_scaled : scaled_value_t;
-    s5_b_scaled : scaled_value_t;
-
-    s6_value : sfixed(value_o'range);
+    s1_valid, s2_valid, s3_valid, s4_valid, y_valid : boolean;
+    s1_entry : entry_t;
+    s1_f, s2_f, s3_f : q_t;
+    s2_a_negate, s2_b_negate : boolean;
+    s3_a, s4_a : q_t;
+    s3_d : q_t;
+    s4_p : q_t;
+    y : q_t;
   end record;
 
-  signal s2_a_value: table_value_t;
-  signal s3_b_value: table_value_t;
-  
-  signal r, rin: regs_t;
+  signal r, rin : regs_t;
+  signal enable_s : boolean;
+  signal read_s : std_ulogic;
+  signal a_address_s, b_address_s : address_t;
+  signal a_negate_s, b_negate_s : boolean;
+  signal a_magnitude_s, b_magnitude_s : q_t;
+
+  procedure fold(entry : in entry_t;
+                 address : out address_t;
+                 negate : out boolean)
+  is
+  begin
+    if entry(step_l2_c - 2) = '1' then
+      address := not entry(address_t'range);
+    else
+      address := entry(address_t'range);
+    end if;
+    negate := entry(step_l2_c - 1) = '1';
+  end procedure;
 
 begin
 
-  assert angle_i'left = -1
-    report "angle_i'left must be -1"
+  assert in_c.lanes = 1 and out_c.lanes = 1
+    report "sinus_stream_table_interpolated: streams must have a single lane"
+    severity failure;
+  assert in_c.stream.has_ready or not out_c.stream.has_ready
+    report "sinus_stream_table_interpolated: an input stream without ready needs an output stream without ready"
+    severity failure;
+  assert in_c.format.msb >= -1
+    report "sinus_stream_table_interpolated: angle must span from 2^-1"
+    severity failure;
+  assert y_c.is_signed
+    report "sinus_stream_table_interpolated: result must be signed"
     severity failure;
 
-  regs: process(clock_i) is
+  regs: process(clock_i, reset_n_i) is
   begin
     if rising_edge(clock_i) then
       r <= rin;
     end if;
+    if reset_n_i = '0' then
+      r.s1_valid <= false;
+      r.s2_valid <= false;
+      r.s3_valid <= false;
+      r.s4_valid <= false;
+      r.y_valid <= false;
+    end if;
   end process;
-  
-  transition: process(r, angle_i, s3_b_value, s2_a_value)
+
+  enable_s <= not r.y_valid or is_ready(out_c, out_i);
+
+  lookup: process(r) is
+    variable address : address_t;
+    variable negate : boolean;
+  begin
+    fold(r.s1_entry, address, negate);
+    a_address_s <= address;
+    a_negate_s <= negate;
+    fold(r.s1_entry + 1, address, negate);
+    b_address_s <= address;
+    b_negate_s <= negate;
+  end process;
+
+  transition: process(r, in_i, enable_s, a_negate_s, b_negate_s,
+                      a_magnitude_s, b_magnitude_s) is
+    variable e : q_t;
+    variable bits : std_ulogic_vector(width(e_c) - 1 downto 0);
+    variable a, b : q_t;
   begin
     rin <= r;
 
-    -- Stage 0, store angle, interpolation amount, lookup for a
-    rin.s0_angle <= to_unsigned(angle_i(angle_i'left downto angle_i'left-full_address_t'length+1));
-    rin.s0_b_inter <= "0" & angle_i(angle_i'left-full_address_t'length downto angle_i'right);
-    rin.s0_a_value_invert <= angle_i(angle_i'left) = '1';
-    rin.s0_a_index_invert <= angle_i(angle_i'left-1) = '1';
-    rin.s0_a_index <= to_unsigned(angle_i(angle_i'left-2 downto angle_i'left-full_address_t'length+1));
+    if enable_s then
+      rin.s1_valid <= is_valid(in_c, in_i);
+      if is_valid(in_c, in_i) then
+        e := add(e_c, e_c, resize(e_c, in_c.format, sample(in_c, in_i)), wrap_offset);
+        bits := to_suv(e_c, e);
+        rin.s1_entry <= unsigned(bits(bits'left downto bits'left - step_l2_c + 1));
+        rin.s1_f <= from_suv(f_c, bits(bits'left - step_l2_c downto 0));
+      end if;
 
-    -- Stage 1, compute next index for b, entry address for a
-    rin.s1_b_inter <= r.s0_b_inter;
-    rin.s1_b_angle <= r.s0_angle + 1;
+      rin.s2_valid <= r.s1_valid;
+      rin.s2_f <= r.s1_f;
+      rin.s2_a_negate <= a_negate_s;
+      rin.s2_b_negate <= b_negate_s;
 
-    if not r.s0_a_index_invert then
-      rin.s1_a_index <= r.s0_a_index;
-    else
-      rin.s1_a_index <= not r.s0_a_index;
+      rin.s3_valid <= r.s2_valid;
+      if r.s2_valid then
+        if r.s2_a_negate then
+          a := neg(point_c, magnitude_c, a_magnitude_s);
+        else
+          a := resize(point_c, magnitude_c, a_magnitude_s);
+        end if;
+        if r.s2_b_negate then
+          b := neg(point_c, magnitude_c, b_magnitude_s);
+        else
+          b := resize(point_c, magnitude_c, b_magnitude_s);
+        end if;
+        rin.s3_a <= a;
+        rin.s3_d <= sub(d_c, point_c, b, point_c, a);
+        rin.s3_f <= r.s2_f;
+      end if;
+
+      rin.s4_valid <= r.s3_valid;
+      if r.s3_valid then
+        rin.s4_a <= r.s3_a;
+        rin.s4_p <= mul(p_c, d_c, r.s3_d, f_c, r.s3_f);
+      end if;
+
+      rin.y_valid <= r.s4_valid;
+      if r.s4_valid then
+        rin.y <= resize(y_c, sum_c, add(sum_c, point_c, r.s4_a, p_c, r.s4_p));
+      end if;
     end if;
-    rin.s1_a_value_invert <= r.s0_a_value_invert;
-
-    -- Stage 2, compute lookup for b, gather a
-    rin.s2_b_inter <= r.s1_b_inter;
-    rin.s2_a_value_invert <= r.s1_a_value_invert;
-
-    if r.s1_b_angle(r.s1_b_angle'left-1) = '0' then
-      rin.s2_b_index <= r.s1_b_angle(r.s1_b_angle'left-2 downto 0);
-    else
-      rin.s2_b_index <= not r.s1_b_angle(r.s1_b_angle'left-2 downto 0);
-    end if;
-    rin.s2_b_value_invert <= r.s1_b_angle(r.s1_b_angle'left) = '1';
-
-    -- Stage 3, invert a, gather b
-    rin.s3_b_inter <= r.s2_b_inter;
-    rin.s3_a_inter <= scale_one_c - r.s2_b_inter;
-    if r.s2_a_value_invert then
-      rin.s3_a_value <= - sfixed("0" & s2_a_value);
-    else
-      rin.s3_a_value <= sfixed("0" & s2_a_value);
-    end if;
-
-    rin.s3_b_value_invert <= r.s2_b_value_invert;
-
-    -- Stage 4, scale a, invert b, invert scale for b
-    rin.s4_b_inter <= r.s3_b_inter;
-    if r.s3_b_value_invert then
-      rin.s4_b_value <= - sfixed("0" & s3_b_value);
-    else
-      rin.s4_b_value <= sfixed("0" & s3_b_value);
-    end if;
-    rin.s4_a_scaled <= mul(r.s3_a_value, r.s3_a_inter, rin.s4_a_scaled'left, rin.s4_a_scaled'right);
-
-    -- Stage 5, scale b
-    rin.s5_b_scaled <= mul(r.s4_b_value, r.s4_b_inter, rin.s5_b_scaled'left, rin.s5_b_scaled'right);
-    rin.s5_a_scaled <= r.s4_a_scaled;
-
-    -- Stage 6, done
-    rin.s6_value <= resize(r.s5_a_scaled + r.s5_b_scaled + scaled_lsb_c, value_o'left, value_o'right);
   end process;
 
-  storage: nsl_memory.rom_fixed.rom_ufixed_2p
+  read_s <= '1' when enable_s and r.s1_valid else '0';
+
+  storage: nsl_fixed_point.rom.q_rom_2p
     generic map(
-      values_c => table_precalc(table_address_t'length)
+      format_c => magnitude_c,
+      values_c => nsl_signal_generator.sinus.quarter_sinus(lookup_bits_c, scale_c)
       )
     port map(
       clock_i => clock_i,
-      reset_n_i => reset_n_i,
 
-      a_address_i => r.s1_a_index,
-      a_value_o => s2_a_value,
+      a_read_i => read_s,
+      a_address_i => a_address_s,
+      a_value_o => a_magnitude_s,
 
-      b_address_i => r.s2_b_index,
-      b_value_o => s3_b_value
+      b_read_i => read_s,
+      b_address_i => b_address_s,
+      b_value_o => b_magnitude_s
       );
 
-  value_o <= r.s6_value;
+  in_o <= accept(in_c, enable_s);
+  out_o <= transfer(out_c, r.y, valid => r.y_valid);
 
 end architecture;

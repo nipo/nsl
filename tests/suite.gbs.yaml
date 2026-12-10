@@ -652,6 +652,9 @@ projects:
   - name: nco
     path: nco
     tags: [ghdl, yavs, simulation]
+  - name: sinus
+    path: sinus
+    tags: [ghdl, yavs, simulation]
   - name: ram_auto
     path: ram_auto
     tags: [ghdl, yavs, simulation]

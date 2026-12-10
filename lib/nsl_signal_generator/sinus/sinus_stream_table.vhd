@@ -1,140 +1,129 @@
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
-use ieee.math_real.all;
 
-library nsl_math, nsl_data, nsl_memory;
-use nsl_math.fixed.all;
-use nsl_math.real_ext.all;
+library nsl_math, nsl_fixed_point, nsl_signal_generator;
+use nsl_fixed_point.fixed_point.all;
+use nsl_fixed_point.stream.all;
 
 entity sinus_stream_table is
   generic (
+    in_c : nsl_fixed_point.stream.q_stream_config_t;
+    out_c : nsl_fixed_point.stream.q_stream_config_t;
     scale_c : real := 1.0
     );
   port (
     clock_i: in std_ulogic;
     reset_n_i : in std_ulogic;
 
-    angle_i : in ufixed;
-    value_o : out sfixed
+    in_i : in nsl_fixed_point.stream.master_t;
+    in_o : out nsl_fixed_point.stream.slave_t;
+
+    out_o : out nsl_fixed_point.stream.master_t;
+    out_i : in nsl_fixed_point.stream.slave_t := nsl_fixed_point.stream.accept(out_c, true)
     );
-end sinus_stream_table;
+end entity;
 
 architecture beh of sinus_stream_table is
 
-  constant dt_bit_count : integer := value_o'length-1;
-  constant dt_byte_count : integer := (dt_bit_count + 7) / 8;
-  subtype dt_word_type is std_ulogic_vector(dt_byte_count * 8 - 1 downto 0);
-
-  -- Only store sinus for input values in (0 .. 0.25) angle range (0
-  -- to pi/2), offset by 0.5 angle LSB. Rest of it will be computed.
-  function table_precalc(aw: integer)
-    return real_vector
-  is
-    variable ret : real_vector(0 to (2 ** aw)-1);
-  begin
-    each_angle: for i in ret'range
-    loop
-      ret(i) := sin((real(i) + 0.5) / real(2 ** aw) * MATH_PI_OVER_2) * scale_c;
-    end loop;
-
-    return ret;
-  end function;
-
-  -- Decompose angle input as:
-  -- -1 -2 -3 ... angle_i'right
-  --  A  B  xxxxxxxxxxxxxxxxxxxx
-  --
-  -- A is rom output inversion enable
-  -- B is rom index inversion enable
+  constant angle_c : q_config_t := nsl_signal_generator.sinus.turn_config(in_c.format);
+  constant angle_w_c : integer := -angle_c.lsb;
+  -- Angle bits: half turn, quarter turn, then the table address
+  subtype address_t is unsigned(angle_w_c - 3 downto 0);
+  constant y_c : q_config_t := out_c.format;
+  constant magnitude_c : q_config_t := q_config(
+    y_c.msb - 1, y_c.lsb, false, y_c.round, Q_OVERFLOW_SATURATE);
 
   type regs_t is
   record
-    s0_index : unsigned(angle_i'length - 3 downto 0);
-    s0_value_invert : boolean;
-    s0_index_invert : boolean;
-    
-    s1_index : unsigned(angle_i'length - 3 downto 0);
-    s1_value_invert : boolean;
-    
-    s2_value_invert : boolean;
-
-    s3_value_invert : boolean;
-    s3_value: ufixed(value_o'left-1 downto value_o'right);
-
-    s4_value_invert : boolean;
-    s4_value : sfixed(value_o'left downto value_o'right);
-    s4_value_inverted : sfixed(value_o'left downto value_o'right);
-
-    s5_value : sfixed(value_o'left downto value_o'right);
+    a_valid, b_valid, y_valid : boolean;
+    a_address : address_t;
+    a_negate, b_negate : boolean;
+    y : q_t;
   end record;
 
-  signal s2_value: ufixed(value_o'left-1 downto value_o'right);
-  
-  signal r, rin: regs_t;
+  signal r, rin : regs_t;
+  signal enable_s : boolean;
+  signal read_s : std_ulogic;
+  signal magnitude_s : q_t;
 
 begin
 
-  assert angle_i'left = -1
-    report "angle_i'left must be -1"
+  assert in_c.lanes = 1 and out_c.lanes = 1
+    report "sinus_stream_table: streams must have a single lane"
+    severity failure;
+  assert in_c.stream.has_ready or not out_c.stream.has_ready
+    report "sinus_stream_table: an input stream without ready needs an output stream without ready"
+    severity failure;
+  assert in_c.format.msb >= -1 and in_c.format.lsb <= -3
+    report "sinus_stream_table: angle must span from 2^-1 to 2^-3 at least"
+    severity failure;
+  assert y_c.is_signed
+    report "sinus_stream_table: result must be signed"
     severity failure;
 
-  regs: process(clock_i) is
+  regs: process(clock_i, reset_n_i) is
   begin
     if rising_edge(clock_i) then
       r <= rin;
     end if;
+    if reset_n_i = '0' then
+      r.a_valid <= false;
+      r.b_valid <= false;
+      r.y_valid <= false;
+    end if;
   end process;
-  
-  transition: process(r, angle_i, s2_value)
+
+  enable_s <= not r.y_valid or is_ready(out_c, out_i);
+
+  transition: process(r, in_i, enable_s, magnitude_s) is
+    variable bits : std_ulogic_vector(angle_w_c - 1 downto 0);
+    variable address : address_t;
   begin
     rin <= r;
 
-    -- Stage 0, store inputs without computation
-    rin.s0_value_invert <= angle_i(angle_i'left) = '1';
-    rin.s0_index_invert <= angle_i(angle_i'left-1) = '1';
-    rin.s0_index <= unsigned(to_suv(angle_i(angle_i'left-2 downto angle_i'right)));
+    if enable_s then
+      rin.a_valid <= is_valid(in_c, in_i);
+      if is_valid(in_c, in_i) then
+        bits := to_suv(angle_c, resize(angle_c, in_c.format, sample(in_c, in_i)));
+        address := unsigned(bits(address_t'range));
+        if bits(angle_w_c - 2) = '1' then
+          address := not address;
+        end if;
+        rin.a_address <= address;
+        rin.a_negate <= bits(angle_w_c - 1) = '1';
+      end if;
 
-    -- Stage 1, compute actual ROM address
-    if not r.s0_index_invert then
-      rin.s1_index <= r.s0_index;
-    else
-      rin.s1_index <= not r.s0_index;
-    end if;
-    rin.s1_value_invert <= r.s0_value_invert;
+      rin.b_valid <= r.a_valid;
+      rin.b_negate <= r.a_negate;
 
-    -- Stage 2, do ROM lookup
-    rin.s2_value_invert <= r.s1_value_invert;
-
-    -- Stage 3, get ROM data
-    rin.s3_value <= s2_value;
-    rin.s3_value_invert <= r.s2_value_invert;
-
-    -- Stage 4, invert output
-    rin.s4_value_invert <= r.s3_value_invert;
-    rin.s4_value_inverted <= - sfixed("0" & r.s3_value);
-    rin.s4_value <= sfixed("0" & r.s3_value);
-
-    -- Stage 5, take the right one
-    if r.s4_value_invert then
-      rin.s5_value <= r.s4_value_inverted;
-    else
-      rin.s5_value <= r.s4_value;
+      rin.y_valid <= r.b_valid;
+      if r.b_valid then
+        if r.b_negate then
+          rin.y <= neg(y_c, magnitude_c, magnitude_s);
+        else
+          rin.y <= resize(y_c, magnitude_c, magnitude_s);
+        end if;
+      end if;
     end if;
   end process;
 
-  storage: nsl_memory.rom_fixed.rom_ufixed
+  read_s <= '1' when enable_s and r.a_valid else '0';
+
+  storage: nsl_fixed_point.rom.q_rom
     generic map(
-      values_c => table_precalc(r.s1_index'length)
+      format_c => magnitude_c,
+      values_c => nsl_signal_generator.sinus.quarter_sinus(address_t'length, scale_c)
       )
     port map(
       clock_i => clock_i,
-      reset_n_i => reset_n_i,
 
-      address_i => r.s1_index,
-      value_o => s2_value
+      read_i => read_s,
+      address_i => r.a_address,
+      value_o => magnitude_s
       );
 
-  value_o <= r.s5_value;
+  in_o <= accept(in_c, enable_s);
+  out_o <= transfer(out_c, r.y, valid => r.y_valid);
 
 end architecture;
