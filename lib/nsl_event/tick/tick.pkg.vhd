@@ -165,8 +165,8 @@ package tick is
   -- Measures a tick period and runs it through a lowpass filter.
   component tick_measurer is
     generic (
-      -- See nsl_dsp.rc
-      tau_c : natural
+      -- See nsl_dsp.rc.rc_filter
+      smoothing_l2_c : positive
       );
     port (
       clock_i : in  std_ulogic;
@@ -188,8 +188,8 @@ package tick is
       -- output_period = input_period * 2 ** -period_scale_l2_c
       -- 1 doubles the tick rate
       period_scale_l2_c: natural;
-      -- Lowpass convergence rate
-      tau_c : natural
+      -- Lowpass convergence rate, see nsl_dsp.rc.rc_filter
+      smoothing_l2_c : positive
       );
     port(
       clock_i : in  std_ulogic;

@@ -18,3 +18,5 @@ deps += nsl_math.fixed
 deps += nsl_math.timing
 deps += nsl_clocking.async
 deps += nsl_dsp.rc
+deps += nsl_fixed_point.fixed_point
+deps += nsl_fixed_point.stream

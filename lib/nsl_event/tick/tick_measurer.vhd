@@ -2,12 +2,12 @@ library ieee;
 use ieee.std_logic_1164.all;
 use ieee.math_real.all;
 
-library nsl_math, nsl_dsp;
+library nsl_math, nsl_dsp, nsl_fixed_point;
 use nsl_math.fixed.all;
 
 entity tick_measurer is
   generic (
-    tau_c : natural
+    smoothing_l2_c : positive
     );
   port (
     clock_i : in  std_ulogic;
@@ -33,6 +33,16 @@ architecture rtl of tick_measurer is
 
   signal r, rin : regs_t;
   signal period_s : ufixed(period_o'range);
+
+  constant count_c : nsl_fixed_point.fixed_point.q_config_t
+    := nsl_fixed_point.fixed_point.uq(unit_c'left, unit_c'right);
+  constant period_c : nsl_fixed_point.fixed_point.q_config_t
+    := nsl_fixed_point.fixed_point.uq(period_o'left, period_o'right);
+  constant count_stream_c : nsl_fixed_point.stream.q_stream_config_t
+    := nsl_fixed_point.stream.q_stream_config(count_c, ready => false);
+  constant period_stream_c : nsl_fixed_point.stream.q_stream_config_t
+    := nsl_fixed_point.stream.q_stream_config(period_c, ready => false);
+  signal count_s, average_s : nsl_fixed_point.stream.master_t;
 
 begin
 
@@ -66,18 +76,26 @@ begin
     rin.delta <= resize(abs(sub_saturate(r.average_period, period_s)), rin.delta'left, rin.delta'right);
   end process;
 
-  rc: nsl_dsp.rc.rc_ufixed
+  count_s <= nsl_fixed_point.stream.transfer(
+    count_stream_c, nsl_fixed_point.fixed_point.to_q(count_c, r.counter),
+    valid => r.valid = '1');
+
+  rc: nsl_dsp.rc.rc_filter
     generic map(
-      tau_c => tau_c
+      in_c => count_stream_c,
+      out_c => period_stream_c,
+      smoothing_l2_c => smoothing_l2_c
       )
     port map(
       clock_i => clock_i,
       reset_n_i => reset_n_i,
-      valid_i => r.valid,
-      in_i => r.counter,
-      out_o => period_s
+      in_i => count_s,
+      in_o => open,
+      out_o => average_s
       );
 
+  period_s <= nsl_fixed_point.fixed_point.to_ufixed(
+    period_c, nsl_fixed_point.stream.sample(period_stream_c, average_s));
   period_o <= period_s;
   locked_o <= '1' when r.delta <= 1.0 else '0';
 

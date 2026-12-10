@@ -57,7 +57,7 @@ begin
 
   measurer : nsl_event.tick.tick_measurer
     generic map(
-      tau_c => 2**(s_period'length)-1
+      smoothing_l2_c => s_period'length
       )
     port map(
       clock_i => s_clk(1),

@@ -10,7 +10,7 @@ entity tick_scaler_l2 is
     input_period_max_c: real;
     input_resolution_c: real;
     period_scale_l2_c: natural;
-    tau_c : natural
+    smoothing_l2_c : positive
     );
   port(
     clock_i : in  std_ulogic;
@@ -35,7 +35,7 @@ begin
   
   measurer: work.tick.tick_measurer
     generic map(
-      tau_c => tau_c
+      smoothing_l2_c => smoothing_l2_c
       )
     port map(
       clock_i => clock_i,
