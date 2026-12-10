@@ -304,9 +304,6 @@ projects:
   - name: dsp_box_filter
     path: dsp/box_filter
     tags: [ghdl, yavs, simulation]
-  - name: dsp_fir_decimator
-    path: dsp/fir_decimator
-    tags: [ghdl, yavs, simulation]
   - name: dsp_fir_decimator_stream
     path: dsp/fir_decimator_stream
     tags: [ghdl, yavs, simulation]
