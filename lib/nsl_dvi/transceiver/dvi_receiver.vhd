@@ -72,7 +72,7 @@ architecture beh of dvi_receiver is
   signal pll_clock_s : std_ulogic_vector(0 to pll_config_c.output_count-1);
   signal bit_clock_s, word_clock_s : std_ulogic;
   signal pll_locked_s : std_ulogic;
-  signal word_reset_n_s : std_ulogic;
+  signal word_reset_n_s, word_reset_async_n_s : std_ulogic;
 
   signal delayed_s : std_ulogic_vector(0 to 2);
   type parallel_vector is array (natural range <>) of std_ulogic_vector(0 to 9);
@@ -102,7 +102,7 @@ architecture beh of dvi_receiver is
   type count_vector is array (natural range <>) of window_count_t;
   signal control_count_s : count_vector(0 to 2);
   signal window_s : unsigned(window_l2_c-1 downto 0);
-  signal dense_s : std_ulogic_vector(0 to 2);
+  signal dense_s, restart_s : std_ulogic_vector(0 to 2);
 
 begin
 
@@ -124,10 +124,12 @@ begin
   -- and it all starts over when asked to look again.  Asking is
   -- asynchronous -- a button, most likely -- and lands in the word
   -- clock the same way the lock does.
+  word_reset_async_n_s <= pll_locked_s and not realign_i;
+
   word_reset: nsl_clocking.async.async_edge
     port map(
       clock_i => word_clock_s,
-      data_i => pll_locked_s and not realign_i,
+      data_i => word_reset_async_n_s,
       data_o => word_reset_n_s
       );
 
@@ -238,6 +240,7 @@ begin
     end process;
 
     valid_s(i) <= dense_s(i);
+    restart_s(i) <= (ready_s(i) and not dense_s(i)) or realign_i;
 
     aligner: nsl_io.delay.input_delay_aligner
       generic map(
@@ -264,7 +267,7 @@ begin
         --
         -- Restarting is only heard while training is done, so a lane
         -- being trained is left alone until it has an answer to judge.
-        restart_i => (ready_s(i) and not dense_s(i)) or realign_i,
+        restart_i => restart_s(i),
 
         valid_i => valid_s(i),
         ready_o => ready_s(i)
