@@ -4,6 +4,8 @@ root:
   name: top
   deps:
     - nsl_signal_generator.nco
+    - nsl_fixed_point.fixed_point
+    - nsl_fixed_point.stream
     - nsl_simulation.driver
   sources:
     - file_type: vhdl
