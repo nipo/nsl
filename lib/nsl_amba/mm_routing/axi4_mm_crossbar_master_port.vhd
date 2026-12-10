@@ -158,7 +158,7 @@ architecture beh of axi4_mm_crossbar_master_port is
     if master_config_c.len_width > 0 then
       return unsigned(data(slave_idx_width_c + master_config_c.len_width - 1 downto slave_idx_width_c));
     else
-      return to_unsigned(0, 1);
+      return to_unsigned(0, master_config_c.len_width);
     end if;
   end function;
 
