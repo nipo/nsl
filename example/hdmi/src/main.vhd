@@ -3,9 +3,12 @@ use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 use ieee.math_real.all;
 
-library work, nsl_color, nsl_io, nsl_clocking, unisim, nsl_data, nsl_hdmi, nsl_dvi, nsl_video, nsl_i2c, nsl_math, nsl_signal_generator, nsl_event;
+library work, nsl_color, nsl_io, nsl_clocking, unisim, nsl_data, nsl_hdmi, nsl_dvi, nsl_video, nsl_i2c, nsl_math, nsl_signal_generator, nsl_event, nsl_fixed_point;
 use nsl_color.rgb.all;
 use nsl_math.fixed.all;
+use nsl_fixed_point.fixed_point.all;
+use nsl_fixed_point.complex.all;
+use nsl_fixed_point.stream.all;
 use nsl_data.bytestream.all;
 use nsl_data.endian.all;
 use nsl_hdmi.hdmi.all;
@@ -110,15 +113,16 @@ architecture beh of main is
   signal di_s : data_island_t;
 
   signal audio_sample_tick_s : std_ulogic;
-  signal audio_phase_acc : ufixed(-1 downto -12);
-  signal audio_sample_xy_valid_s : std_ulogic;
-  signal audio_sample_x_s, audio_sample_y_s : sfixed(15 downto 0);
+  constant audio_angle_c : q_stream_config_t := q_stream_config(uq(-1, -12), ready => false);
+  constant audio_sample_c : q_stream_config_t := q_stream_config(sq(15, 0), lanes => 2, ready => false);
+  signal audio_phase_acc : q_t;
+  signal audio_angle_m, audio_sample_m : master_t;
+  signal audio_sample_s : q_complex_t;
 
-  function phase_inc(freq: real) return ufixed
+  function phase_inc(freq: real) return q_t
   is
-    variable ret : ufixed(-1 downto -12) := to_ufixed(freq / real(hdmi_audio_fs_c), -1, -12);
   begin
-    return ret;
+    return to_q(audio_angle_c.format, freq / real(hdmi_audio_fs_c));
   end function;
 
 begin
@@ -309,16 +313,16 @@ begin
   audio_phase: process(hdmi_pixel_clock_s, hdmi_pixel_clock_reset_n_s) is
   begin
     if hdmi_pixel_clock_reset_n_s = '0' then
-      audio_phase_acc <= (others => '0');
+      audio_phase_acc <= zero(audio_angle_c.format);
     elsif rising_edge(hdmi_pixel_clock_s) then
       if button_i(3) = '1' then
-        audio_phase_acc <= audio_phase_acc + phase_inc(440.0);
+        audio_phase_acc <= add(audio_angle_c.format, audio_phase_acc, phase_inc(440.0));
       elsif button_i(2) = '1' then
-        audio_phase_acc <= audio_phase_acc + phase_inc(440.0 * (2.0 ** (2.0/12.0)));
+        audio_phase_acc <= add(audio_angle_c.format, audio_phase_acc, phase_inc(440.0 * (2.0 ** (2.0/12.0))));
       elsif button_i(1) = '1' then
-        audio_phase_acc <= audio_phase_acc + phase_inc(440.0 * (2.0 ** (4.0/12.0)));
+        audio_phase_acc <= add(audio_angle_c.format, audio_phase_acc, phase_inc(440.0 * (2.0 ** (4.0/12.0))));
       elsif button_i(0) = '1' then
-        audio_phase_acc <= audio_phase_acc + phase_inc(440.0 * (2.0 ** (5.0/12.0)));
+        audio_phase_acc <= add(audio_angle_c.format, audio_phase_acc, phase_inc(440.0 * (2.0 ** (5.0/12.0))));
       end if;
     end if;
   end process;
@@ -326,28 +330,31 @@ begin
   audio_samples: process(hdmi_pixel_clock_s) is
   begin
     if rising_edge(hdmi_pixel_clock_s) then
-      if audio_sample_xy_valid_s = '1' then
-        audio_left_s <= unsigned(audio_sample_x_s);
-        audio_right_s <= unsigned(audio_sample_y_s);
+      if is_valid(audio_sample_c, audio_sample_m) then
+        audio_left_s <= unsigned(to_suv(audio_sample_c.format, audio_sample_s.re));
+        audio_right_s <= unsigned(to_suv(audio_sample_c.format, audio_sample_s.im));
       end if;
     end if;
   end process;
 
+  audio_angle_m <= transfer(audio_angle_c, audio_phase_acc,
+                            valid => audio_sample_tick_s = '1');
+  audio_sample_s <= complex_sample(audio_sample_c, audio_sample_m);
+
   sincos: nsl_signal_generator.trigonometry.rect_table
     generic map(
+      in_c => audio_angle_c,
+      out_c => audio_sample_c,
       scale_c => 2.0 ** 14
       )
     port map(
       clock_i => hdmi_pixel_clock_s,
       reset_n_i => hdmi_pixel_clock_reset_n_s,
 
-      angle_i => audio_phase_acc,
-      valid_i => audio_sample_tick_s,
+      in_i => audio_angle_m,
+      in_o => open,
 
-      ready_i => '1',
-      valid_o => audio_sample_xy_valid_s,
-      x_o => audio_sample_x_s,
-      y_o => audio_sample_y_s
+      out_o => audio_sample_m
       );
   
   hdmi_i2c_o.scl.drain_n <= '0';

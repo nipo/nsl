@@ -21,4 +21,7 @@ deps += nsl_io.diff
 deps += nsl_logic.bool
 deps += nsl_math.fixed
 deps += nsl_signal_generator.trigonometry
+deps += nsl_fixed_point.fixed_point
+deps += nsl_fixed_point.complex
+deps += nsl_fixed_point.stream
 deps += unisim
