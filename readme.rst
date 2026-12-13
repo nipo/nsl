@@ -40,11 +40,15 @@ Libraries
 
 * Video:
 
-  * DVI output
+  * DVI output, input
 
-  * HDMI output with DI encoding
+  * HDMI output and input with DI encoding
 
   * Text screen renderer
+
+  * OV5640 camera driver
+    
+  * TFT / LCD drivers
 
 * Audio:
 
@@ -58,19 +62,47 @@ Libraries
 
   * IBM 8b10b, TMDS 8b10b
 
-* USB FS/HS device stack:
+* USB:
 
-  * Descriptor serialization utilies
+  * FS/HS device stack:
 
-  * Arbitrary endpoint mapping and count
+    * Descriptor serialization utilies
+
+    * Arbitrary endpoint mapping and count
+
+  * HID Host stack
 
 * Network device stack:
 
-  * 802.3 RMII/MII/GMII/RGMII
+  * 802.3 RMII/MII/GMII/RGMII/1000Base-X
+
+  * Full-FPGA 10Base-T implementation
 
   * Ethernet framing
 
   * IPv4/ARP/UDP
+
+* External memory controllers
+
+  * SDRAM/DDR/DDR2/DDR3
+
+  * SPI Flash
+    
+  * SDCard
+
+* Time distribution
+
+  * uBlox GPS UBX decoding
+
+  * PPS RX/TX
+
+  * PTP layer 2 transport
+
+* PMOD support
+
+  * Abstract drivers for various modules
+    
+* Vendor high-speed transceivers abstraction
 
 See `library root`_ for an overview of current libraries.
 
