@@ -35,7 +35,7 @@ architecture sim of fifo_check is
 
   signal in_m, out_m : master_t;
   signal in_s, out_s : slave_t;
-  signal in_free_s : natural;
+  signal in_free_s : integer range 0 to depth_c;
 
   function mix(a, b : natural) return natural
   is
