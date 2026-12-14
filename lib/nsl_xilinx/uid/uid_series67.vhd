@@ -119,7 +119,7 @@ begin
     end case;
   end process;
 
-  dna_port: dna_port
+  dna: dna_port
     port map(
       clk => clock_i,
       shift => s_dna_shift,
