@@ -45,6 +45,9 @@ architecture xil of uid32_reader is
     byte_order       => BYTE_ORDER_INCREASING
     );
 
+  -- Bits of the device DNA
+  constant dna_width_c : natural := 57;
+
   type state_t is (
     ST_RESET,
     ST_READ,
@@ -55,7 +58,7 @@ architecture xil of uid32_reader is
   record
     state : state_t;
 
-    counter : integer range 36 downto 0;
+    counter : integer range dna_width_c-1 downto 0;
     crc32 : crc_state_t;
   end record;
 
@@ -80,7 +83,7 @@ begin
 
     case r.state is
       when ST_RESET =>
-        rin.counter <= 36;
+        rin.counter <= dna_width_c-1;
         rin.crc32 <= crc_init(crc_params_c);
         rin.state <= ST_READ;
 
