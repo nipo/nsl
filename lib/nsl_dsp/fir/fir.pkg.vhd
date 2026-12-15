@@ -131,4 +131,46 @@ package fir is
       );
   end component;
 
+  -- Polyphase FIR filter over M = branches_c branches, the front of a
+  -- polyphase filter bank.
+  --
+  -- Counting samples x(n) from n = 0 after reset, sample n belongs to
+  -- branch i = n mod M and gives
+  --
+  --   y(n) = sum(k = 0 .. K - 1) h(k M + M - 1 - i) * x(n - k M)
+  --
+  -- with x before reset being zero and h(r) the r-th element of
+  -- coefs_c from the left, coefs_c being padded with zeros to K M
+  -- coefficients. Branch i is filtered by every M-th coefficient, on
+  -- every M-th sample. A forward M points transform of frames of M
+  -- results, aligned on n = 0, gives a filter bank of M channels.
+  --
+  -- Coefficients are rounded to multiples of 2 ** coef_lsb_c, ties to
+  -- even. The sum is exact, y is then brought into out_c's format
+  -- following its rounding and overflow policies. Results come two
+  -- cycles after their samples. TLAST of the input, if any, must mark
+  -- samples of branch M - 1. TLAST of the output, if any, marks them.
+  --
+  -- Streams carry real or complex samples, the same, of one channel,
+  -- one per beat, without sideband nor ready. Delay lines of at least
+  -- ram_min_depth_c values are stored in RAM.
+  component polyphase_fir is
+    generic(
+      in_c : nsl_fixed_point.stream.q_stream_config_t;
+      out_c : nsl_fixed_point.stream.q_stream_config_t;
+      branches_c : positive;
+      coefs_c : nsl_math.real_ext.real_vector;
+      coef_lsb_c : integer;
+      ram_min_depth_c : positive := 16;
+      impl_c : nsl_fixed_point.fixed_point.q_impl_t := nsl_fixed_point.fixed_point.q_impl_default_c
+      );
+    port(
+      clock_i: in std_ulogic;
+      reset_n_i : in std_ulogic;
+
+      in_i : in nsl_fixed_point.stream.master_t;
+      out_o : out nsl_fixed_point.stream.master_t
+      );
+  end component;
+
 end package;

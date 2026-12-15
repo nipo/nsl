@@ -322,6 +322,9 @@ projects:
   - name: dsp_fir_multiplexed
     path: dsp/fir_multiplexed
     tags: [ghdl, yavs, simulation]
+  - name: dsp_polyphase_fir
+    path: dsp/polyphase_fir
+    tags: [ghdl, yavs, simulation]
   - name: dsp_halfband_decimator
     path: dsp/halfband_decimator
     tags: [ghdl, yavs, simulation]
