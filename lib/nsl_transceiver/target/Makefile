@@ -23,6 +23,9 @@ endif
 # backend.
 gtxe2_parts := xc7z030% xc7z035% xc7z045% xc7z100% xc7k% xq7z030% xq7z045% xq7z100% xq7k%
 
+# UltraScale+ parts with GTH transceiver quads.
+gthe4_parts := xcau7p% xaau7p% xcau10p% xaau10p% xcau15p% xaau15p% xcku9p% xcku11p% xcku13p% xcku15p% xqku15p% xczu3t% xczu4% xczu5% xczu6% xczu7% xczu9% xczu11% xczu15% xczu17% xczu19% xcsu45p% xcsu60p% xcsu65p% xcsu150p% xcsu200p%
+
 ifneq ($(filter $(gtxe2_parts),$(target_part)),)
 vhdl-sources += target_gtxe2.vhd
 else
@@ -33,8 +36,10 @@ vhdl-sources += target_series7_serdes.vhd
 endif
 endif
 
-ifneq ($(filter zynqusp%,$(family)),)
+ifneq ($(filter $(gthe4_parts),$(target_part)),)
 vhdl-sources += target_gthe4.vhd
+else
+vhdl-sources += target_usp_serdes.vhd
 endif
 
 endif
