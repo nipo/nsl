@@ -289,6 +289,84 @@ begin
       check("converted back user", user(foreign_c, fm) = "10");
     end procedure;
 
+    procedure check_merge is
+      constant c : q_config_t := sq(7, 0);
+      constant in_c : q_stream_config_t := q_stream_config(
+        format => c, channels => 2, samples_per_beat => 2, is_complex => true,
+        lane_user => 2, user => 3, last => true);
+      constant out_c : q_stream_config_t := q_stream_config(
+        format => c, channels => 6, samples_per_beat => 2, is_complex => true,
+        lane_user => 2, user => 3, last => true);
+      constant one_c : q_stream_config_t := q_stream_config(
+        format => c, channels => 1, samples_per_beat => 2, is_complex => true,
+        lane_user => 2, user => 3, last => true);
+      variable ins : master_vector(0 to 2);
+      variable v : q_vector(0 to 7);
+      variable sb : std_ulogic_vector(15 downto 0);
+      variable m, one : master_t;
+      variable z : q_complex_t;
+      variable want : integer;
+    begin
+      -- Value 64 * input + 16 * channel + 4 * beat sample + part
+      for i in ins'range
+      loop
+        for ch in 0 to 1
+        loop
+          for b in 0 to 1
+          loop
+            for k in 0 to 1
+            loop
+              v(lane_index(in_c, ch, b, k = 1)) := to_q(c, real(32 * i + 8 * ch + 2 * b + k - 64));
+              sb(lane_index(in_c, ch, b, k = 1) * 2 + 1 downto lane_index(in_c, ch, b, k = 1) * 2)
+                := std_ulogic_vector(to_unsigned((i + ch + b + k) mod 4, 2));
+            end loop;
+          end loop;
+        end loop;
+        ins(i) := transfer(in_c, v, user => std_ulogic_vector(to_unsigned(i + 1, 3)),
+                           lane_users => sb, last => i = 0);
+      end loop;
+
+      m := merge_channels(in_c, ins, out_c);
+      check("merged valid", is_valid(out_c, m));
+      check("merged last", is_last(out_c, m));
+      check("merged user", user(out_c, m) = "001");
+      for i in ins'range
+      loop
+        for ch in 0 to 1
+        loop
+          for b in 0 to 1
+          loop
+            z := complex_sample(out_c, m, 2 * i + ch, b);
+            want := 32 * i + 8 * ch + 2 * b - 64;
+            check_q("merged re", c, z.re, to_q(c, real(want)));
+            check_q("merged im", c, z.im, to_q(c, real(want + 1)));
+            check("merged lane sideband",
+                  lane_user(out_c, m, lane_index(out_c, 2 * i + ch, b, true))
+                  = std_ulogic_vector(to_unsigned((i + ch + b + 1) mod 4, 2)));
+          end loop;
+        end loop;
+      end loop;
+
+      for i in ins'range
+      loop
+        ins(i) := transfer(in_c, v, valid => false);
+      end loop;
+      check("merged not valid", not is_valid(out_c, merge_channels(in_c, ins, out_c)));
+
+      one := select_channels(out_c, m, one_c, 3);
+      check("selected valid", is_valid(one_c, one));
+      check("selected last", is_last(one_c, one));
+      check("selected user", user(one_c, one) = "001");
+      for b in 0 to 1
+      loop
+        z := complex_sample(one_c, one, 0, b);
+        check_q("selected re", c, z.re, to_q(c, real(32 + 8 + 2 * b - 64)));
+        check_q("selected im", c, z.im, to_q(c, real(32 + 8 + 2 * b - 63)));
+        check("selected lane sideband", lane_user(one_c, one, lane_index(one_c, 0, b, false))
+              = std_ulogic_vector(to_unsigned((2 + b) mod 4, 2)));
+      end loop;
+    end procedure;
+
   begin
     check_config;
     check_beats;
@@ -296,6 +374,7 @@ begin
     check_complex;
     check_canonical;
     check_layout;
+    check_merge;
 
     log_info("All stream checks passed");
     terminate(0);

@@ -227,6 +227,27 @@ package stream is
                           foreign: q_stream_config_t;
                           m: master_t) return master_t;
 
+  -- Streams of in_c side by side as one stream of out_c, channels of
+  -- inputs(i) taking channels i * in_c.channels and on. out_c has
+  -- in_c's format, samples per beat, complexity and lane sideband
+  -- width, and as many channels as all inputs. This adds no storage:
+  -- inputs must present their beats in the same cycles, which is
+  -- asserted. Lane sideband follows its samples, valid, beat sideband,
+  -- TID, TDEST and TLAST come from the leftmost input.
+  function merge_channels(in_c: q_stream_config_t;
+                          inputs: master_vector;
+                          out_c: q_stream_config_t) return master_t;
+
+  -- Channels first_channel and on of a stream of in_c as a stream of
+  -- out_c. out_c has in_c's format, samples per beat, complexity and
+  -- lane sideband width, and no more channels than are left. Valid,
+  -- lane sideband of selected samples, beat sideband, TID, TDEST and
+  -- TLAST are carried.
+  function select_channels(in_c: q_stream_config_t;
+                           m: master_t;
+                           out_c: q_stream_config_t;
+                           first_channel: natural := 0) return master_t;
+
 end package stream;
 
 package body stream is
@@ -789,6 +810,104 @@ package body stream is
                     dest => dest(canonical, m),
                     valid => is_valid(canonical, m),
                     last => is_last(canonical, m));
+  end function;
+
+  procedure check_channel_pair(context: string; wide, narrow: q_stream_config_t)
+  is
+  begin
+    assert same_format(wide.format, narrow.format)
+      and wide.samples_per_beat = narrow.samples_per_beat
+      and wide.is_complex = narrow.is_complex
+      and wide.lane_user = narrow.lane_user
+      report context & ": streams differ in format, samples per beat, complexity or lane sideband"
+      severity failure;
+  end procedure;
+
+  function merge_channels(in_c: q_stream_config_t;
+                          inputs: master_vector;
+                          out_c: q_stream_config_t) return master_t
+  is
+    alias xi: master_vector(0 to inputs'length - 1) is inputs;
+    constant parts_c: positive := parts(in_c.is_complex);
+    constant w: natural := in_c.lane_user;
+    variable v: q_vector(0 to out_c.lanes - 1);
+    variable sb: std_ulogic_vector(out_c.lanes * w - 1 downto 0);
+    variable iv: q_vector(0 to in_c.lanes - 1);
+    variable isb: std_ulogic_vector(in_c.lanes * w - 1 downto 0);
+    variable li, lo: natural;
+  begin
+    check_channel_pair("merge_channels", out_c, in_c);
+    assert out_c.channels = in_c.channels * xi'length
+      report "merge_channels: output must have the channels of all inputs"
+      severity failure;
+    for i in xi'range
+    loop
+      assert is_valid(in_c, xi(i)) = is_valid(in_c, xi(0))
+        report "merge_channels: input " & integer'image(i)
+        & " does not agree with input 0 on valid"
+        severity failure;
+      iv := samples(in_c, xi(i));
+      isb := lane_users(in_c, xi(i));
+      for s in 0 to in_c.samples_per_beat - 1
+      loop
+        for c in 0 to in_c.channels - 1
+        loop
+          for k in 0 to parts_c - 1
+          loop
+            li := lane_index(in_c, c, s, k = 1);
+            lo := lane_index(out_c, i * in_c.channels + c, s, k = 1);
+            v(lo) := iv(li);
+            sb((lo + 1) * w - 1 downto lo * w) := isb((li + 1) * w - 1 downto li * w);
+          end loop;
+        end loop;
+      end loop;
+    end loop;
+    return transfer(out_c, v,
+                    id => id(in_c, xi(0)),
+                    user => user(in_c, xi(0)),
+                    lane_users => sb,
+                    dest => dest(in_c, xi(0)),
+                    valid => is_valid(in_c, xi(0)),
+                    last => is_last(in_c, xi(0)));
+  end function;
+
+  function select_channels(in_c: q_stream_config_t;
+                           m: master_t;
+                           out_c: q_stream_config_t;
+                           first_channel: natural := 0) return master_t
+  is
+    constant parts_c: positive := parts(in_c.is_complex);
+    constant w: natural := in_c.lane_user;
+    constant iv: q_vector(0 to in_c.lanes - 1) := samples(in_c, m);
+    constant isb: std_ulogic_vector(in_c.lanes * w - 1 downto 0) := lane_users(in_c, m);
+    variable v: q_vector(0 to out_c.lanes - 1);
+    variable sb: std_ulogic_vector(out_c.lanes * w - 1 downto 0);
+    variable li, lo: natural;
+  begin
+    check_channel_pair("select_channels", in_c, out_c);
+    assert first_channel + out_c.channels <= in_c.channels
+      report "select_channels: channels out of the input stream"
+      severity failure;
+    for s in 0 to out_c.samples_per_beat - 1
+    loop
+      for c in 0 to out_c.channels - 1
+      loop
+        for k in 0 to parts_c - 1
+        loop
+          li := lane_index(in_c, first_channel + c, s, k = 1);
+          lo := lane_index(out_c, c, s, k = 1);
+          v(lo) := iv(li);
+          sb((lo + 1) * w - 1 downto lo * w) := isb((li + 1) * w - 1 downto li * w);
+        end loop;
+      end loop;
+    end loop;
+    return transfer(out_c, v,
+                    id => id(in_c, m),
+                    user => user(in_c, m),
+                    lane_users => sb,
+                    dest => dest(in_c, m),
+                    valid => is_valid(in_c, m),
+                    last => is_last(in_c, m));
   end function;
 
 end package body stream;
