@@ -20,9 +20,9 @@
 # no parameter. It must be read after the clock of the reference input
 # is created.
 
-set nsl_lvds_serdes_fit_flow 0
+set ::nsl_lvds_serdes_fit_flow 0
 if {$::TimeQuestInfo(nameofexecutable) == "quartus_fit"} {
-    set nsl_lvds_serdes_fit_flow 1
+    set ::nsl_lvds_serdes_fit_flow 1
 }
 
 # Strips the "library:" prefixes of a hierarchical instance name, as
@@ -69,13 +69,12 @@ proc nsl_lvds_serdes_false_path {from to} {
 # Multicycle in the fitter, so that placement keeps the path short, and
 # false path for signoff, as the IP does for the same transfers.
 proc nsl_lvds_serdes_relaxed_path {start_end from to setup hold} {
-    upvar #0 nsl_lvds_serdes_fit_flow fit_flow
     set from_regs [get_registers -nowarn $from]
     set to_regs [get_registers -nowarn $to]
     if {[get_collection_size $from_regs] == 0 || [get_collection_size $to_regs] == 0} {
         return
     }
-    if {$fit_flow} {
+    if {$::nsl_lvds_serdes_fit_flow} {
         set_multicycle_path -$start_end -from $from_regs -to $to_regs -setup $setup
         set_multicycle_path -$start_end -from $from_regs -to $to_regs -hold $hold
     } else {
@@ -145,6 +144,12 @@ foreach pll [nsl_lvds_serdes_instances lvds_serdes_pll] {
     # The reset of the IOPLL is asynchronous
     foreach_in_collection node [get_nodes -nowarn "${iopll}|reset"] {
         set_false_path -through [get_node_info -name $node]
+    }
+
+    # The lock output is asynchronous, its users resynchronize it
+    set lock_regs [get_registers -nowarn "${iopll}~pll_ctrl_reg"]
+    if {[get_collection_size $lock_regs] > 0} {
+        set_false_path -from $lock_regs
     }
 
     if {[get_collection_size [get_nodes -nowarn "${iopll}~out_clk_periph0_reg"]] > 0} {
