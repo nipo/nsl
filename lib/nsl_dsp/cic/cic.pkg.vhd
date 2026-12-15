@@ -30,8 +30,9 @@ package cic is
   -- fractional bits. It is brought into out_c's format following its
   -- rounding and overflow policies.
   --
-  -- Both streams have the same channels and complexity, one sample
-  -- per beat, and carry no sideband nor ready.
+  -- Both streams have the same channels and complexity, and carry no
+  -- sideband nor ready. The input has one or two samples per beat, no
+  -- more than R, the output one.
   component cic_decimator is
     generic(
       in_c : nsl_fixed_point.stream.q_stream_config_t;

@@ -17,6 +17,7 @@ entity chain is
     differential_delay_c : positive;
     channels_c : positive;
     is_complex_c : boolean;
+    samples_per_beat_c : positive := 1;
     -- Output format is the input one rather than the exact one
     truncated_c : boolean;
     gaps_c : boolean;
@@ -50,7 +51,8 @@ architecture sim of chain is
   constant taps_c : positive := stages_c * (rm_c - 1) + 1;
 
   constant in_c : q_stream_config_t := q_stream_config(
-    x_c, channels => channels_c, is_complex => is_complex_c, ready => false);
+    x_c, channels => channels_c, samples_per_beat => samples_per_beat_c,
+    is_complex => is_complex_c, ready => false);
   constant out_c : q_stream_config_t := q_stream_config(
     y_c, channels => channels_c, is_complex => is_complex_c, ready => false);
 
@@ -139,16 +141,19 @@ begin
         gaps := gaps + 1;
         in_m <= transfer(in_c, v, valid => false);
       else
-        for ch in 0 to channels_c - 1
+        for s in 0 to samples_per_beat_c - 1
         loop
-          for p in 0 to parts_c - 1
+          for ch in 0 to channels_c - 1
           loop
-            v(lane_index(in_c, ch, 0, p = 1))
-              := to_q(x_c, real(value(n, ch * parts_c + p)) * 2.0 ** x_c.lsb);
+            for p in 0 to parts_c - 1
+            loop
+              v(lane_index(in_c, ch, s, p = 1))
+                := to_q(x_c, real(value(n + s, ch * parts_c + p)) * 2.0 ** x_c.lsb);
+            end loop;
           end loop;
         end loop;
         in_m <= transfer(in_c, v);
-        n := n + 1;
+        n := n + samples_per_beat_c;
       end if;
     end loop;
   end process;
@@ -199,7 +204,7 @@ end entity;
 architecture sim of tb is
 
   signal clock_s, reset_n_s : std_ulogic;
-  signal done_s : std_ulogic_vector(0 to 4);
+  signal done_s : std_ulogic_vector(0 to 7);
 
 begin
 
@@ -241,6 +246,24 @@ begin
                 channels_c => 3, is_complex_c => false, truncated_c => false,
                 gaps_c => false, results_c => 500, salt_c => 5)
     port map(clock_s, reset_n_s, done_s(4));
+
+  pair_even: entity work.chain
+    generic map(stages_c => 4, decimation_c => 8, differential_delay_c => 1,
+                channels_c => 1, is_complex_c => false, samples_per_beat_c => 2,
+                truncated_c => false, gaps_c => true, results_c => 300, salt_c => 6)
+    port map(clock_s, reset_n_s, done_s(5));
+
+  pair_odd: entity work.chain
+    generic map(stages_c => 3, decimation_c => 5, differential_delay_c => 2,
+                channels_c => 2, is_complex_c => true, samples_per_beat_c => 2,
+                truncated_c => false, gaps_c => true, results_c => 300, salt_c => 7)
+    port map(clock_s, reset_n_s, done_s(6));
+
+  pair_full_rate: entity work.chain
+    generic map(stages_c => 5, decimation_c => 2, differential_delay_c => 1,
+                channels_c => 1, is_complex_c => false, samples_per_beat_c => 2,
+                truncated_c => false, gaps_c => false, results_c => 500, salt_c => 8)
+    port map(clock_s, reset_n_s, done_s(7));
 
   watchdog: process
   begin
