@@ -170,7 +170,7 @@ begin
       report "A beat that was not offered reads as offered"
       severity failure;
 
-    assert not is_pcm(q_stream_config(format => sq(0, -15), lanes => 2,
+    assert not is_pcm(q_stream_config(format => sq(0, -15), channels => 2,
                                       user => framing_bits_c))
       report "A stream without TLAST reads as PCM"
       severity failure;

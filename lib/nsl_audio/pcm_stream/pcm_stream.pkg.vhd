@@ -86,7 +86,7 @@ package body pcm_stream is
   begin
     return nsl_fixed_point.stream.q_stream_config(
       format => format,
-      lanes => channels,
+      channels => channels,
       serial => nsl_fixed_point.serialization.q_serial(coding => coding),
       user => framing_bits_c,
       lane_user => sideband_bits,
@@ -102,6 +102,8 @@ package body pcm_stream is
     use nsl_data.endian.all;
   begin
     return cfg.user = framing_bits_c
+      and cfg.samples_per_beat = 1
+      and not cfg.is_complex
       and cfg.stream.has_last
       and cfg.serial.bytes = 0
       and cfg.serial.alignment = Q_ALIGN_RIGHT
