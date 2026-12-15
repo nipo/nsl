@@ -6,3 +6,4 @@ packages += rom
 packages += ram
 packages += fifo
 packages += gearbox
+packages += merger

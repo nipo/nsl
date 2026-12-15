@@ -412,6 +412,9 @@ projects:
   - name: fixed_point_gearbox
     path: fixed_point_gearbox
     tags: [ghdl, yavs, simulation]
+  - name: fixed_point_merger
+    path: fixed_point_merger
+    tags: [ghdl, yavs, simulation]
   - name: fixed_point_ram
     path: fixed_point_ram
     tags: [ghdl, yavs, simulation]
