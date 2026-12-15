@@ -92,4 +92,43 @@ package fir is
       );
   end component;
 
+  -- FIR filter shared over the channels of a stream in time.
+  --
+  -- Every channel, and every part of complex samples, is filtered on
+  -- its own with the same coefficients. Counting samples x(n) of a
+  -- channel from n = 0 after reset, the filter computes for every n
+  --
+  --   y = sum(k = 0 .. N - 1) h(k) * x(n - k)
+  --
+  -- with x before reset being zero and h(k) the k-th element of
+  -- coefs_c from the left. Coefficients are rounded to multiples of
+  -- 2 ** coef_lsb_c, ties to even. The sum is exact, y is then brought
+  -- into out_c's format following its rounding and overflow policies.
+  --
+  -- Input beats are trusted to come at least spacing_c cycles apart.
+  -- Every input beat starts the computation of its results over the
+  -- next spacing_c cycles at most, with as few multipliers as this
+  -- allows. Results of all channels are sent together in one beat the
+  -- cycle after the last one is computed.
+  --
+  -- Both streams have the same channels and complexity, one sample per
+  -- beat, and carry no sideband nor ready.
+  component fir_multiplexed is
+    generic(
+      in_c : nsl_fixed_point.stream.q_stream_config_t;
+      out_c : nsl_fixed_point.stream.q_stream_config_t;
+      coefs_c : nsl_math.real_ext.real_vector;
+      coef_lsb_c : integer;
+      spacing_c : positive;
+      impl_c : nsl_fixed_point.fixed_point.q_impl_t := nsl_fixed_point.fixed_point.q_impl_default_c
+      );
+    port(
+      clock_i: in std_ulogic;
+      reset_n_i : in std_ulogic;
+
+      in_i : in nsl_fixed_point.stream.master_t;
+      out_o : out nsl_fixed_point.stream.master_t
+      );
+  end component;
+
 end package;
