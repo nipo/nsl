@@ -81,8 +81,8 @@ begin
   assert in_c.lanes = 1
     report "rect_cordic: angle stream must have a single lane"
     severity failure;
-  assert out_c.lanes = 2
-    report "rect_cordic: result stream must have two lanes"
+  assert out_c.is_complex and out_c.lanes = 2
+    report "rect_cordic: result stream must carry one complex sample per beat"
     severity failure;
   assert in_c.stream.has_ready
     report "rect_cordic: angle stream must have ready"

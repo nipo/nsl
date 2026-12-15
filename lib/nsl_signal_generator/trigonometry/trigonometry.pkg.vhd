@@ -11,9 +11,8 @@ library nsl_math, nsl_fixed_point;
 -- q, the result is (cos, sin)(2π (a + q / 2)) * scale, as a complex
 -- sample cos + j sin.
 --
--- out_c carries complex samples: it must have two lanes, real part
--- first, of a signed format. Both parts take its format following its
--- policies. in_c must have a single lane. Streams carry no sideband.
+-- out_c must carry one complex sample per beat, of a signed format.
+-- Both parts take its format following its policies. in_c must have a single lane. Streams carry no sideband.
 package trigonometry is
 
   -- CORDIC steps for results of format c

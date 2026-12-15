@@ -237,7 +237,7 @@ begin
   table: entity work.chain
     generic map(
       in_c => q_stream_config(uq(-1, -10)),
-      out_c => q_stream_config(sq(0, -11), lanes => 2),
+      out_c => q_stream_config(sq(0, -11), is_complex => true),
       scale_c => 1.0, implementation_c => "table", tolerance_c => 0.0,
       backpressure_c => true, samples_c => 2000, salt_c => 1)
     port map(clock_s, reset_n_s, done_s(0));
@@ -246,7 +246,7 @@ begin
   table_wide: entity work.chain
     generic map(
       in_c => q_stream_config(sq(1, -7), ready => false),
-      out_c => q_stream_config(sq(3, -6, Q_ROUND_HALF_EVEN), lanes => 2, ready => false),
+      out_c => q_stream_config(sq(3, -6, Q_ROUND_HALF_EVEN), is_complex => true, ready => false),
       scale_c => 5.0, implementation_c => "table", tolerance_c => 0.0,
       backpressure_c => false, samples_c => 1000, salt_c => 2)
     port map(clock_s, reset_n_s, done_s(1));
@@ -254,7 +254,7 @@ begin
   table_truncate: entity work.chain
     generic map(
       in_c => q_stream_config(uq(-1, -5)),
-      out_c => q_stream_config(sq(0, -9, Q_ROUND_TRUNCATE), lanes => 2),
+      out_c => q_stream_config(sq(0, -9, Q_ROUND_TRUNCATE), is_complex => true),
       scale_c => 0.9, implementation_c => "table", tolerance_c => 0.0,
       backpressure_c => true, samples_c => 300, salt_c => 3)
     port map(clock_s, reset_n_s, done_s(2));
@@ -262,7 +262,7 @@ begin
   cordic: entity work.chain
     generic map(
       in_c => q_stream_config(uq(-1, -16)),
-      out_c => q_stream_config(sq(0, -13, Q_ROUND_HALF_UP), lanes => 2),
+      out_c => q_stream_config(sq(0, -13, Q_ROUND_HALF_UP), is_complex => true),
       scale_c => 0.75, implementation_c => "cordic", tolerance_c => 1.0,
       backpressure_c => true, samples_c => 300, salt_c => 4)
     port map(clock_s, reset_n_s, done_s(3));
@@ -270,7 +270,7 @@ begin
   cordic_wide: entity work.chain
     generic map(
       in_c => q_stream_config(sq(0, -12)),
-      out_c => q_stream_config(sq(2, -8), lanes => 2, ready => false),
+      out_c => q_stream_config(sq(2, -8), is_complex => true, ready => false),
       scale_c => 3.0, implementation_c => "cordic", tolerance_c => 1.5,
       backpressure_c => false, samples_c => 300, salt_c => 5)
     port map(clock_s, reset_n_s, done_s(4));
