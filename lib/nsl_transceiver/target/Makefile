@@ -38,3 +38,10 @@ vhdl-sources += target_gthe4.vhd
 endif
 
 endif
+
+# Agilex 5: only the bulk IO backend, and its single reference clock.
+ifneq ($(filter altera,$(hwdep)),)
+ifneq ($(filter A5E%,$(target_part)),)
+vhdl-sources += target_agilex5_serdes.vhd
+endif
+endif
