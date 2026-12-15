@@ -36,6 +36,7 @@ class NSLRepository(Repository):
         "verilog-sources": "verilog",
         "systemverilog-sources": "systemverilog",
         "xilinx-xdc-sources": "xilinx-xdc",
+        "quartus-sdc-sources": "quartus-sdc",
         }
 
     def __init__(self, name: str, root: Path, libraries: dict[str, Path]):
