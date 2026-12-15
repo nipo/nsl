@@ -307,6 +307,9 @@ projects:
   - name: dsp_cic_decimator
     path: dsp/cic_decimator
     tags: [ghdl, yavs, simulation]
+  - name: dsp_complex_mixer
+    path: dsp/complex_mixer
+    tags: [ghdl, yavs, simulation]
   - name: dsp_fir_decimator_stream
     path: dsp/fir_decimator_stream
     tags: [ghdl, yavs, simulation]
