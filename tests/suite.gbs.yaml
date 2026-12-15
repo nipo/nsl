@@ -406,6 +406,9 @@ projects:
   - name: fixed_point_fifo
     path: fixed_point_fifo
     tags: [ghdl, yavs, simulation]
+  - name: fixed_point_gearbox
+    path: fixed_point_gearbox
+    tags: [ghdl, yavs, simulation]
   - name: fixed_point_ram
     path: fixed_point_ram
     tags: [ghdl, yavs, simulation]

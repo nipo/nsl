@@ -5,3 +5,4 @@ packages += stream
 packages += rom
 packages += ram
 packages += fifo
+packages += gearbox
