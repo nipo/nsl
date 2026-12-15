@@ -63,7 +63,9 @@ use unisim.vcomponents.all;
 entity transceiver_cluster_bulkio is
   generic(
     config_c    : nsl_transceiver.cluster.config_t;
-    ref_clock_c : integer_vector
+    ref_clock_c : integer_vector;
+    -- Unused, lanes are placed by their pins alone on this target
+    lane_location_c : integer_vector := null_integer_vector
     );
   port(
     reset_n_i : in std_ulogic;

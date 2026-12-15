@@ -171,7 +171,16 @@ package cluster is
       -- routes ref_clock_i(i) to the primitive input matching
       -- ref_clock_c(i). Lane configurations refer to entries in
       -- this array via lane.config_t.ref_clock_index.
-      ref_clock_c : integer_vector
+      ref_clock_c : integer_vector;
+      -- Placement of the lanes on the I/O, for targets whose bulk I/O
+      -- SERDES are grouped and need to know where each pin sits in
+      -- its group. Three entries per lane, in lane order: I/O group
+      -- index, TX pair index in the group, RX pair index in the
+      -- group. What a group is, and how groups are numbered, is the
+      -- target's (an HSIO byte on Agilex 5, groups numbered from 0 in
+      -- the order the design chooses). Targets that do not need it
+      -- ignore it.
+      lane_location_c : integer_vector := null_integer_vector
       );
     port(
       reset_n_i : in std_ulogic;
