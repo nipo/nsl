@@ -50,7 +50,7 @@ architecture arch of boundary is
   constant phase_c: q_stream_config_t := q_stream_config(uq(-1, -32));
   constant phase_step_c: q_t
     := to_q(phase_c.format, real(tone_hz_c) / real(sample_hz_c));
-  constant sample_c: q_stream_config_t := q_stream_config(sq(0, -23), lanes => 2);
+  constant sample_c: q_stream_config_t := q_stream_config(sq(0, -23), is_complex => true);
   constant scale_c: q_t
     := nsl_signal_generator.trigonometry.rect_cordic_scale(sample_c.format, 0.8);
 

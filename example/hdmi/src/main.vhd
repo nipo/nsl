@@ -114,7 +114,7 @@ architecture beh of main is
 
   signal audio_sample_tick_s : std_ulogic;
   constant audio_angle_c : q_stream_config_t := q_stream_config(uq(-1, -12), ready => false);
-  constant audio_sample_c : q_stream_config_t := q_stream_config(sq(15, 0), lanes => 2, ready => false);
+  constant audio_sample_c : q_stream_config_t := q_stream_config(sq(15, 0), is_complex => true, ready => false);
   signal audio_phase_acc : q_t;
   signal audio_angle_m, audio_sample_m : master_t;
   signal audio_sample_s : q_complex_t;
