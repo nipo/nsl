@@ -22,6 +22,7 @@ endif
 ifneq ($(filter xcku% xcvu% xczu% xcau% xck2%,$(target_part)),)
 vhdl-sources += pad_diff_input_xcu.vhd
 xilinx-xdc-sources += pad_diff_input_xcu.xdc
+vhdl-sources += pad_diff_transceiver_clock_input_xcu.vhd
 endif
 endif
 
