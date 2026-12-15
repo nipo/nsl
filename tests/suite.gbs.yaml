@@ -310,6 +310,9 @@ projects:
   - name: dsp_fir_design
     path: dsp/fir_design
     tags: [ghdl, yavs, simulation]
+  - name: dsp_halfband_decimator
+    path: dsp/halfband_decimator
+    tags: [ghdl, yavs, simulation]
   - name: easyscale
     path: easyscale
     tags: [ghdl, yavs, simulation]
