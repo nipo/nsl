@@ -325,6 +325,9 @@ projects:
   - name: dsp_mixer
     path: dsp/mixer
     tags: [ghdl, yavs, simulation]
+  - name: dsp_q_delay_line
+    path: dsp/q_delay_line
+    tags: [ghdl, yavs, simulation]
   - name: easyscale
     path: easyscale
     tags: [ghdl, yavs, simulation]
