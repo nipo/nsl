@@ -92,6 +92,7 @@ package body pll_backend is
     if bounds_c.mode = "PLL" then
       ret.output_count := 2;
       ret.output(0) := plain_output_c;
+      ret.output(1) := plain_output_c;
     elsif bounds_c.mode = "MCM" then
       -- An MMCM carries a seventh output, on a divider of its own.
       ret.output_count := 7;
