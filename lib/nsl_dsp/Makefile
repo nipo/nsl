@@ -6,3 +6,4 @@ packages += delay_line
 packages += fir
 packages += fir_design
 packages += mixer
+packages += cic
