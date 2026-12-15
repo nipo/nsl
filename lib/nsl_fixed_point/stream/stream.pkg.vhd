@@ -11,19 +11,26 @@ use nsl_fixed_point.serialization.all;
 
 -- Fixed point samples over AXI4-Stream.
 --
--- Every beat carries a whole count of samples, the lanes. All lanes
--- share one format. Samples are serialized following a serialization
+-- Every beat carries a whole count of values, the lanes. All lanes
+-- share one format. Values are serialized following a serialization
 -- configuration and laid out in TDATA in increasing byte order, lane 0
 -- first. Beats are always full: TKEEP and TSTRB are not used.
+--
+-- A stream carries channels, each with samples_per_beat successive
+-- samples in every beat. A sample is real, taking one lane, or
+-- complex, taking two lanes, real part first. Lanes are ordered by
+-- sample in time first, then by channel, then by part:
+--
+--   lane = (beat_sample * channels + channel) * parts + part
+--
+-- Accessors below hide this order. Foreign layouts are converted to
+-- and from it with q_lane_layout_t.
 --
 -- TUSER carries sideband: bits for the whole beat, then bits for each
 -- lane. Beat sideband sits at TUSER(user-1 downto 0), sideband of lane
 -- l at TUSER(user + (l+1) * lane_user - 1 downto user + l * lane_user).
 --
 -- TID, TDEST and TLAST are optional and carried as is.
---
--- A complex sample takes two lanes, real part in lane 0, imaginary
--- part in lane 1.
 --
 -- Wire-level signals are plain nsl_amba.axi4_stream records, so any
 -- AXI4-Stream component operates on such a stream unchanged. This
@@ -50,6 +57,10 @@ package stream is
     stream: nsl_amba.axi4_stream.config_t;
     format: q_config_t;
     serial: q_serial_t;
+    channels: positive;
+    samples_per_beat: positive;
+    is_complex: boolean;
+    -- Derived from the three above
     lanes: positive;
     -- Sideband bits for the beat and for each lane
     user: natural;
@@ -62,7 +73,9 @@ package stream is
   -- or its sideband the maximum user width
   function q_stream_config(
     format: q_config_t;
-    lanes: positive := 1;
+    channels: positive := 1;
+    samples_per_beat: positive := 1;
+    is_complex: boolean := false;
     serial: q_serial_t := q_serial_default_c;
     user: natural range 0 to nsl_amba.axi4_stream.max_user_width_c := 0;
     lane_user: natural range 0 to nsl_amba.axi4_stream.max_user_width_c := 0;
@@ -93,11 +106,26 @@ package stream is
   function id(cfg: q_stream_config_t; m: master_t) return std_ulogic_vector;
   function dest(cfg: q_stream_config_t; m: master_t) return std_ulogic_vector;
 
-  -- Samples of format cfg.format, lanes of them, lane 0 at index 0
-  function samples(cfg: q_stream_config_t; m: master_t) return q_vector;
-  function sample(cfg: q_stream_config_t; m: master_t; lane: natural := 0) return q_t;
+  -- Lane holding a sample, or its imaginary part
+  function lane_index(cfg: q_stream_config_t;
+                      channel: natural := 0;
+                      beat_sample: natural := 0;
+                      imaginary: boolean := false) return natural;
 
-  -- samples must hold one sample per lane. Sideband left out reads as
+  -- Values of all lanes, lane 0 at index 0
+  function samples(cfg: q_stream_config_t; m: master_t) return q_vector;
+  -- For real streams
+  function sample(cfg: q_stream_config_t; m: master_t;
+                  channel: natural := 0;
+                  beat_sample: natural := 0) return q_t;
+  -- For complex streams
+  function complex_sample(cfg: q_stream_config_t; m: master_t;
+                          channel: natural := 0;
+                          beat_sample: natural := 0) return q_complex_t;
+  -- All samples of a complex stream, in lane order
+  function complex_samples(cfg: q_stream_config_t; m: master_t) return q_complex_vector;
+
+  -- samples must hold one value per lane. Sideband left out reads as
   -- zero, lane_users is laid out as lane_users() returns it.
   function transfer(cfg: q_stream_config_t;
                     samples: q_vector;
@@ -107,7 +135,7 @@ package stream is
                     dest: std_ulogic_vector := na_suv;
                     valid: boolean := true;
                     last: boolean := false) return master_t;
-  -- For single lane streams
+  -- For streams of one real sample per beat
   function transfer(cfg: q_stream_config_t;
                     sample: q_t;
                     id: std_ulogic_vector := na_suv;
@@ -117,8 +145,16 @@ package stream is
                     valid: boolean := true;
                     last: boolean := false) return master_t;
 
-  -- For complex samples, cfg must have two lanes
-  function complex_sample(cfg: q_stream_config_t; m: master_t) return q_complex_t;
+  -- For complex streams, samples in lane order
+  function transfer(cfg: q_stream_config_t;
+                    samples: q_complex_vector;
+                    id: std_ulogic_vector := na_suv;
+                    user: std_ulogic_vector := na_suv;
+                    lane_users: std_ulogic_vector := na_suv;
+                    dest: std_ulogic_vector := na_suv;
+                    valid: boolean := true;
+                    last: boolean := false) return master_t;
+  -- For streams of one complex sample per beat
   function transfer(cfg: q_stream_config_t;
                     sample: q_complex_t;
                     id: std_ulogic_vector := na_suv;
@@ -133,13 +169,73 @@ package stream is
   function accept(cfg: q_stream_config_t;
                   ready: boolean := false) return slave_t;
 
+  -- Foreign lane layout, mapping samples of a stream of lanes values
+  -- to lanes:
+  --
+  --   lane = part_offset + channel * channel_stride
+  --          + beat_sample * sample_stride
+  --
+  -- where part_offset is re_offset, or im_offset for imaginary parts
+  -- of complex samples. Lanes no sample maps to are ignored. Values
+  -- must only be built through q_lane_layout().
+  type q_lane_layout_t is
+  record
+    lanes: positive;
+    channels: positive;
+    samples_per_beat: positive;
+    is_complex: boolean;
+    re_offset: natural;
+    im_offset: natural;
+    channel_stride: integer;
+    sample_stride: integer;
+  end record;
+
+  -- Fails if a sample maps outside lanes or two samples share a lane
+  function q_lane_layout(
+    lanes: positive;
+    channels: positive := 1;
+    samples_per_beat: positive := 1;
+    is_complex: boolean := false;
+    re_offset: natural := 0;
+    im_offset: natural := 0;
+    channel_stride: integer := 0;
+    sample_stride: integer := 0) return q_lane_layout_t;
+
+  -- Lane of a sample, or its imaginary part, in the foreign layout
+  function lane_index(layout: q_lane_layout_t;
+                      channel: natural := 0;
+                      beat_sample: natural := 0;
+                      imaginary: boolean := false) return natural;
+
+  -- Values of layout.lanes foreign lanes in canonical lane order
+  function to_canonical(layout: q_lane_layout_t; v: q_vector) return q_vector;
+  -- Values in canonical lane order to layout.lanes foreign lanes,
+  -- lanes no sample maps to are undefined
+  function from_canonical(layout: q_lane_layout_t; v: q_vector) return q_vector;
+
+  -- Beat conversions between a foreign stream and a canonical one.
+  -- Configurations must share format, serialization and lane
+  -- sideband width, and both match the layout. Lane sideband follows
+  -- its samples, beat sideband, TID, TDEST, TLAST and TVALID are
+  -- carried.
+  function to_canonical(foreign: q_stream_config_t;
+                        layout: q_lane_layout_t;
+                        canonical: q_stream_config_t;
+                        m: master_t) return master_t;
+  function from_canonical(canonical: q_stream_config_t;
+                          layout: q_lane_layout_t;
+                          foreign: q_stream_config_t;
+                          m: master_t) return master_t;
+
 end package stream;
 
 package body stream is
 
   function q_stream_config(
     format: q_config_t;
-    lanes: positive := 1;
+    channels: positive := 1;
+    samples_per_beat: positive := 1;
+    is_complex: boolean := false;
     serial: q_serial_t := q_serial_default_c;
     user: natural range 0 to nsl_amba.axi4_stream.max_user_width_c := 0;
     lane_user: natural range 0 to nsl_amba.axi4_stream.max_user_width_c := 0;
@@ -148,6 +244,14 @@ package body stream is
     ready: boolean := true;
     last: boolean := false) return q_stream_config_t
   is
+    function parts return positive is
+    begin
+      if is_complex then
+        return 2;
+      end if;
+      return 1;
+    end function;
+    constant lanes: positive := samples_per_beat * channels * parts;
     constant beat_bytes_c: natural := lanes * container_bytes(format, serial);
     constant user_bits_c: natural := user + lanes * lane_user;
   begin
@@ -175,6 +279,9 @@ package body stream is
         last => last),
       format => format,
       serial => serial,
+      channels => channels,
+      samples_per_beat => samples_per_beat,
+      is_complex => is_complex,
       lanes => lanes,
       user => user,
       lane_user => lane_user);
@@ -196,7 +303,9 @@ package body stream is
   is
   begin
     return same_format(left.format, right.format)
-      and left.lanes = right.lanes
+      and left.channels = right.channels
+      and left.samples_per_beat = right.samples_per_beat
+      and left.is_complex = right.is_complex
       and left.lane_user = right.lane_user
       and sample_bytes(left) = sample_bytes(right)
       and left.serial.coding = right.serial.coding
@@ -275,17 +384,78 @@ package body stream is
     return vector_from_bytes(cfg.format, cfg.serial, data);
   end function;
 
-  function sample(cfg: q_stream_config_t; m: master_t; lane: natural := 0) return q_t
+  function parts(is_complex: boolean) return positive
+  is
+  begin
+    if is_complex then
+      return 2;
+    end if;
+    return 1;
+  end function;
+
+  function part(imaginary: boolean) return natural
+  is
+  begin
+    if imaginary then
+      return 1;
+    end if;
+    return 0;
+  end function;
+
+  function lane_index(cfg: q_stream_config_t;
+                      channel: natural := 0;
+                      beat_sample: natural := 0;
+                      imaginary: boolean := false) return natural
+  is
+  begin
+    assert channel < cfg.channels and beat_sample < cfg.samples_per_beat
+      and (cfg.is_complex or not imaginary)
+      report "lane_index: no sample " & integer'image(beat_sample)
+      & " of channel " & integer'image(channel) & " in this stream"
+      severity failure;
+    return (beat_sample * cfg.channels + channel) * parts(cfg.is_complex)
+      + part(imaginary);
+  end function;
+
+  function lane_value(cfg: q_stream_config_t; m: master_t; lane: natural) return q_t
   is
     constant sb: positive := sample_bytes(cfg);
     constant data: byte_string(0 to cfg.lanes * sb - 1)
       := nsl_amba.axi4_stream.bytes(cfg.stream, m, BYTE_ORDER_INCREASING);
   begin
-    assert lane < cfg.lanes
-      report "sample: lane " & integer'image(lane)
-      & " of a stream of " & integer'image(cfg.lanes)
-      severity failure;
     return from_bytes(cfg.format, cfg.serial, data(lane * sb to lane * sb + sb - 1));
+  end function;
+
+  function sample(cfg: q_stream_config_t; m: master_t;
+                  channel: natural := 0;
+                  beat_sample: natural := 0) return q_t
+  is
+  begin
+    assert not cfg.is_complex
+      report "sample: stream carries complex samples"
+      severity failure;
+    return lane_value(cfg, m, lane_index(cfg, channel, beat_sample));
+  end function;
+
+  function complex_sample(cfg: q_stream_config_t; m: master_t;
+                          channel: natural := 0;
+                          beat_sample: natural := 0) return q_complex_t
+  is
+  begin
+    assert cfg.is_complex
+      report "complex_sample: stream carries real samples"
+      severity failure;
+    return to_complex(lane_value(cfg, m, lane_index(cfg, channel, beat_sample, false)),
+                      lane_value(cfg, m, lane_index(cfg, channel, beat_sample, true)));
+  end function;
+
+  function complex_samples(cfg: q_stream_config_t; m: master_t) return q_complex_vector
+  is
+  begin
+    assert cfg.is_complex
+      report "complex_samples: stream carries real samples"
+      severity failure;
+    return deinterleaved(samples(cfg, m));
   end function;
 
   function transfer(cfg: q_stream_config_t;
@@ -343,17 +513,26 @@ package body stream is
   is
     constant one: q_vector(0 to 0) := (0 => sample);
   begin
+    assert not cfg.is_complex
+      report "transfer: stream carries complex samples"
+      severity failure;
     return transfer(cfg, one, id, user, lane_users, dest, valid, last);
   end function;
 
-  function complex_sample(cfg: q_stream_config_t; m: master_t) return q_complex_t
+  function transfer(cfg: q_stream_config_t;
+                    samples: q_complex_vector;
+                    id: std_ulogic_vector := na_suv;
+                    user: std_ulogic_vector := na_suv;
+                    lane_users: std_ulogic_vector := na_suv;
+                    dest: std_ulogic_vector := na_suv;
+                    valid: boolean := true;
+                    last: boolean := false) return master_t
   is
   begin
-    assert cfg.lanes = 2
-      report "complex_sample: a stream of " & integer'image(cfg.lanes)
-      & " lanes does not carry complex samples"
+    assert cfg.is_complex
+      report "transfer: stream carries real samples"
       severity failure;
-    return to_complex(sample(cfg, m, 0), sample(cfg, m, 1));
+    return transfer(cfg, interleaved(samples), id, user, lane_users, dest, valid, last);
   end function;
 
   function transfer(cfg: q_stream_config_t;
@@ -367,11 +546,7 @@ package body stream is
   is
     constant one: q_complex_vector(0 to 0) := (0 => sample);
   begin
-    assert cfg.lanes = 2
-      report "transfer: a stream of " & integer'image(cfg.lanes)
-      & " lanes does not carry complex samples"
-      severity failure;
-    return transfer(cfg, interleaved(one), id, user, lane_users, dest, valid, last);
+    return transfer(cfg, one, id, user, lane_users, dest, valid, last);
   end function;
 
   function transfer_defaults(cfg: q_stream_config_t) return master_t
@@ -385,6 +560,235 @@ package body stream is
   is
   begin
     return nsl_amba.axi4_stream.accept(cfg.stream, ready);
+  end function;
+
+  function raw_lane(layout: q_lane_layout_t;
+                    channel: natural;
+                    beat_sample: natural;
+                    imaginary: boolean) return integer
+  is
+    variable offset: natural := layout.re_offset;
+  begin
+    if imaginary then
+      offset := layout.im_offset;
+    end if;
+    return offset + channel * layout.channel_stride
+      + beat_sample * layout.sample_stride;
+  end function;
+
+  function q_lane_layout(
+    lanes: positive;
+    channels: positive := 1;
+    samples_per_beat: positive := 1;
+    is_complex: boolean := false;
+    re_offset: natural := 0;
+    im_offset: natural := 0;
+    channel_stride: integer := 0;
+    sample_stride: integer := 0) return q_lane_layout_t
+  is
+    constant ret: q_lane_layout_t := (
+      lanes => lanes,
+      channels => channels,
+      samples_per_beat => samples_per_beat,
+      is_complex => is_complex,
+      re_offset => re_offset,
+      im_offset => im_offset,
+      channel_stride => channel_stride,
+      sample_stride => sample_stride);
+    variable used: bit_vector(0 to lanes - 1) := (others => '0');
+    variable l: integer;
+  begin
+    for s in 0 to samples_per_beat - 1
+    loop
+      for c in 0 to channels - 1
+      loop
+        for k in 0 to parts(is_complex) - 1
+        loop
+          l := raw_lane(ret, c, s, k = 1);
+          assert l >= 0 and l < lanes
+            report "q_lane_layout: sample " & integer'image(s)
+            & " of channel " & integer'image(c) & " maps to lane "
+            & integer'image(l) & ", out of " & integer'image(lanes)
+            severity failure;
+          assert used(l) = '0'
+            report "q_lane_layout: lane " & integer'image(l)
+            & " holds more than one value"
+            severity failure;
+          used(l) := '1';
+        end loop;
+      end loop;
+    end loop;
+    return ret;
+  end function;
+
+  function lane_index(layout: q_lane_layout_t;
+                      channel: natural := 0;
+                      beat_sample: natural := 0;
+                      imaginary: boolean := false) return natural
+  is
+  begin
+    assert channel < layout.channels and beat_sample < layout.samples_per_beat
+      and (layout.is_complex or not imaginary)
+      report "lane_index: no sample " & integer'image(beat_sample)
+      & " of channel " & integer'image(channel) & " in this layout"
+      severity failure;
+    return raw_lane(layout, channel, beat_sample, imaginary);
+  end function;
+
+  function canonical_lanes(layout: q_lane_layout_t) return positive
+  is
+  begin
+    return layout.samples_per_beat * layout.channels * parts(layout.is_complex);
+  end function;
+
+  -- Foreign lane of each canonical lane
+  type lane_map_t is array (natural range <>) of natural;
+
+  function lane_map(layout: q_lane_layout_t) return lane_map_t
+  is
+    variable ret: lane_map_t(0 to canonical_lanes(layout) - 1);
+    variable i: natural := 0;
+  begin
+    for s in 0 to layout.samples_per_beat - 1
+    loop
+      for c in 0 to layout.channels - 1
+      loop
+        for k in 0 to parts(layout.is_complex) - 1
+        loop
+          ret(i) := raw_lane(layout, c, s, k = 1);
+          i := i + 1;
+        end loop;
+      end loop;
+    end loop;
+    return ret;
+  end function;
+
+  function to_canonical(layout: q_lane_layout_t; v: q_vector) return q_vector
+  is
+    constant lanes_of: lane_map_t := lane_map(layout);
+    alias xv: q_vector(0 to v'length - 1) is v;
+    variable ret: q_vector(lanes_of'range);
+  begin
+    assert v'length = layout.lanes
+      report "to_canonical: " & integer'image(v'length)
+      & " values for a layout of " & integer'image(layout.lanes) & " lanes"
+      severity failure;
+    for i in lanes_of'range
+    loop
+      ret(i) := xv(lanes_of(i));
+    end loop;
+    return ret;
+  end function;
+
+  function from_canonical(layout: q_lane_layout_t; v: q_vector) return q_vector
+  is
+    constant lanes_of: lane_map_t := lane_map(layout);
+    alias xv: q_vector(0 to v'length - 1) is v;
+    variable ret: q_vector(0 to layout.lanes - 1);
+  begin
+    assert v'length = lanes_of'length
+      report "from_canonical: " & integer'image(v'length)
+      & " values for " & integer'image(lanes_of'length) & " canonical lanes"
+      severity failure;
+    for i in lanes_of'range
+    loop
+      ret(lanes_of(i)) := xv(i);
+    end loop;
+    return ret;
+  end function;
+
+  procedure check_pair(context: string;
+                       foreign: q_stream_config_t;
+                       layout: q_lane_layout_t;
+                       canonical: q_stream_config_t)
+  is
+  begin
+    assert foreign.lanes = layout.lanes
+      report context & ": foreign stream has " & integer'image(foreign.lanes)
+      & " lanes, layout " & integer'image(layout.lanes)
+      severity failure;
+    assert canonical.channels = layout.channels
+      and canonical.samples_per_beat = layout.samples_per_beat
+      and canonical.is_complex = layout.is_complex
+      report context & ": canonical stream does not match the layout"
+      severity failure;
+    assert same_format(foreign.format, canonical.format)
+      and foreign.lane_user = canonical.lane_user
+      and foreign.user = canonical.user
+      report context & ": streams differ in format or sideband"
+      severity failure;
+  end procedure;
+
+  -- Lane sideband in canonical lane order
+  function lane_users_to_canonical(foreign: q_stream_config_t;
+                                   layout: q_lane_layout_t;
+                                   m: master_t) return std_ulogic_vector
+  is
+    constant lanes_of: lane_map_t := lane_map(layout);
+    constant w: natural := foreign.lane_user;
+    constant all_users: std_ulogic_vector(foreign.lanes * w - 1 downto 0)
+      := lane_users(foreign, m);
+    variable ret: std_ulogic_vector(lanes_of'length * w - 1 downto 0);
+  begin
+    for i in lanes_of'range
+    loop
+      ret((i + 1) * w - 1 downto i * w)
+        := all_users((lanes_of(i) + 1) * w - 1 downto lanes_of(i) * w);
+    end loop;
+    return ret;
+  end function;
+
+  function lane_users_from_canonical(canonical: q_stream_config_t;
+                                     layout: q_lane_layout_t;
+                                     m: master_t) return std_ulogic_vector
+  is
+    constant lanes_of: lane_map_t := lane_map(layout);
+    constant w: natural := canonical.lane_user;
+    constant all_users: std_ulogic_vector(canonical.lanes * w - 1 downto 0)
+      := lane_users(canonical, m);
+    variable ret: std_ulogic_vector(layout.lanes * w - 1 downto 0)
+      := (others => '0');
+  begin
+    for i in lanes_of'range
+    loop
+      ret((lanes_of(i) + 1) * w - 1 downto lanes_of(i) * w)
+        := all_users((i + 1) * w - 1 downto i * w);
+    end loop;
+    return ret;
+  end function;
+
+  function to_canonical(foreign: q_stream_config_t;
+                        layout: q_lane_layout_t;
+                        canonical: q_stream_config_t;
+                        m: master_t) return master_t
+  is
+  begin
+    check_pair("to_canonical", foreign, layout, canonical);
+    return transfer(canonical,
+                    to_canonical(layout, samples(foreign, m)),
+                    id => id(foreign, m),
+                    user => user(foreign, m),
+                    lane_users => lane_users_to_canonical(foreign, layout, m),
+                    dest => dest(foreign, m),
+                    valid => is_valid(foreign, m),
+                    last => is_last(foreign, m));
+  end function;
+
+  function from_canonical(canonical: q_stream_config_t;
+                          layout: q_lane_layout_t;
+                          foreign: q_stream_config_t;
+                          m: master_t) return master_t
+  is
+  begin
+    check_pair("from_canonical", foreign, layout, canonical);
+    return transfer(foreign,
+                    from_canonical(layout, samples(canonical, m)),
+                    id => id(canonical, m),
+                    user => user(canonical, m),
+                    lane_users => lane_users_from_canonical(canonical, layout, m),
+                    dest => dest(canonical, m),
+                    valid => is_valid(canonical, m),
+                    last => is_last(canonical, m));
   end function;
 
 end package body stream;

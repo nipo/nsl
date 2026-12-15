@@ -29,7 +29,7 @@ architecture sim of fifo_check is
 
   constant format_c : q_config_t := sq(11, -6);
   constant config_c : q_stream_config_t := q_stream_config(
-    format => format_c, lanes => 2,
+    format => format_c, samples_per_beat => 2,
     serial => q_serial(bytes => 3, alignment => Q_ALIGN_LEFT, endian => ENDIAN_BIG),
     user => 3, id => 2, last => true);
 
