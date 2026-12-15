@@ -310,6 +310,9 @@ projects:
   - name: dsp_complex_mixer
     path: dsp/complex_mixer
     tags: [ghdl, yavs, simulation]
+  - name: dsp_fft
+    path: dsp/fft
+    tags: [ghdl, yavs, simulation]
   - name: dsp_fir_decimator_stream
     path: dsp/fir_decimator_stream
     tags: [ghdl, yavs, simulation]

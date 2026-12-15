@@ -7,3 +7,4 @@ packages += fir
 packages += fir_design
 packages += mixer
 packages += cic
+packages += fft
