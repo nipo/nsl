@@ -313,6 +313,9 @@ projects:
   - name: dsp_halfband_decimator
     path: dsp/halfband_decimator
     tags: [ghdl, yavs, simulation]
+  - name: dsp_mixer
+    path: dsp/mixer
+    tags: [ghdl, yavs, simulation]
   - name: easyscale
     path: easyscale
     tags: [ghdl, yavs, simulation]
