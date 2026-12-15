@@ -104,3 +104,17 @@ deps += nsl_line_coding.ibm_8b10b
 endif
 
 endif
+
+# Agilex 5 bulk IO backend, on the HSIO LVDS SERDES
+ifneq ($(filter altera,$(hwdep)),)
+ifneq ($(filter A5E%,$(target_part)),)
+vhdl-sources += transceiver_cluster_agilex5_bulkio.vhd
+quartus-sdc-sources += transceiver_cluster_agilex5_bulkio.sdc
+deps += nsl_altera.lvds_serdes
+deps += nsl_clocking.async
+deps += nsl_io.delay
+deps += nsl_line_coding.ibm_8b10b
+deps += nsl_memory.fifo
+deps += nsl_synthesis.assertion
+endif
+endif

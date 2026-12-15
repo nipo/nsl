@@ -78,3 +78,21 @@ vendor-specific content in the package today, so splitting decl
 from body would add ceremony without benefit. Adopt the pattern
 the first time a vendor architecture needs to express a real
 primitive constraint.
+
+Bulk IO backends
+================
+
+``transceiver_cluster_bulkio`` has the same contract, but runs the
+lanes on general purpose I/O SERDES rather than on a transceiver
+macroblock: Series 7 and UltraScale+ ``ISERDES``/``OSERDES``, and
+Agilex 5 HSIO LVDS SERDES (``transceiver_cluster_agilex5_bulkio.vhd``,
+over ``nsl_altera.lvds_serdes``).
+
+Agilex 5 groups its SERDES by HSIO byte, and every pin has a fixed pair
+index in its byte. The ``lane_location_c`` generic gives, for each
+lane, a group number (one byte per group, numbered from 0), and the
+pair index of its TX and RX pins in the byte. Other backends ignore it.
+On Agilex 5, receivers need a far end clocked from the same reference
+(DPA-FIFO mode), lanes are 8b/10b or PRBS with one data byte, and all
+lanes share one PLL and line rate. Its ``.sdc`` makes the SERDES core
+clock and the word clock asynchronous to each other.
