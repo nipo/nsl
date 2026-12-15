@@ -682,6 +682,9 @@ projects:
   - name: sinus
     path: sinus
     tags: [ghdl, yavs, simulation]
+  - name: polar
+    path: polar
+    tags: [ghdl, yavs, simulation]
   - name: rect
     path: rect
     tags: [ghdl, yavs, simulation]

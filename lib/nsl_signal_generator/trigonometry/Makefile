@@ -1,6 +1,7 @@
 vhdl-sources += trigonometry.pkg.vhd
 vhdl-sources += rect_table.vhd
 vhdl-sources += rect_cordic.vhd
+vhdl-sources += polar_cordic.vhd
 
 deps += nsl_math.arith
 deps += nsl_math.fixed
