@@ -307,6 +307,9 @@ projects:
   - name: dsp_fir_decimator_stream
     path: dsp/fir_decimator_stream
     tags: [ghdl, yavs, simulation]
+  - name: dsp_fir_design
+    path: dsp/fir_design
+    tags: [ghdl, yavs, simulation]
   - name: easyscale
     path: easyscale
     tags: [ghdl, yavs, simulation]
