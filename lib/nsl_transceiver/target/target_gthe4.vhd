@@ -8,6 +8,8 @@ use ieee.std_logic_1164.all;
 -- - "gtsouthrefclk0", "gtsouthrefclk1": South-bound clock from the Quad above
 -- - "stableclk": stable clock for PLL initialization, cannot be an output of
 --                the transceiver, must be independent
+-- - "refclk0": the reference clock of the bulk IO backend, which these
+--   parts have as well
 --
 -- See Ultrascale Architecture GTH Transceivers Guide for more information
 
@@ -29,6 +31,8 @@ package body target is
       return 5;
     elsif name = "stableclk" then
       return 6;
+    elsif name = "refclk0" then
+      return 7;
     else
       assert false
         report "nsl_transceiver.target.clock_id/gthe4: unknown clock source name '"
