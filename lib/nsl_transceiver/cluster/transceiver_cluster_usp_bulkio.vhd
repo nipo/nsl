@@ -230,16 +230,25 @@ begin
       data_o  => s_general_reset_sync_n
       );
 
-  BUFGCE_inst0 : BUFGCE
+  -- The SERDES bit clock and its divided gearbox clock come out of a pair
+  -- of BUFGCE_DIV fed by the same MMCM output and released together: a
+  -- plain BUFGCE for the bit clock does not match the insertion delay of
+  -- the BUFGCE_DIV, and breaks the CLK to CLKDIV skew limit of the
+  -- SERDES (UG571, component mode clocking). Their nets also share a
+  -- clock delay group (transceiver_cluster_usp_bulkio.xdc), which finds
+  -- them by instance name.
+  nsl_usp_bulkio_bit_bufg : BUFGCE_DIV
     generic map (
-      CE_TYPE => "SYNC",               
-      IS_CE_INVERTED => '0',           
-      IS_I_INVERTED => '0',            
-      SIM_DEVICE => "ULTRASCALE_PLUS"  
+      BUFGCE_DIVIDE => 1,
+      IS_CE_INVERTED => '0',
+      IS_CLR_INVERTED => '1',
+      IS_I_INVERTED => '0',
+      SIM_DEVICE => "ULTRASCALE_PLUS"
       )
     port map (
-      O => s_serial_clock_buff,   
-      CE => '1', 
+      O => s_serial_clock_buff,
+      CE => '1',
+      CLR => s_domain_a_pll_locked,
       I => s_serial_clock
       );
 
@@ -256,7 +265,7 @@ begin
       I => s_parallel_clock
       );    
 
-  BUFGCE_DIV_inst : BUFGCE_DIV
+  nsl_usp_bulkio_div_bufg : BUFGCE_DIV
     generic map (
       BUFGCE_DIVIDE => 4,
       IS_CE_INVERTED => '0',           
