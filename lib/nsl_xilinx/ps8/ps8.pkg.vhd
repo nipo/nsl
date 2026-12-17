@@ -178,7 +178,8 @@ package ps8 is
   -- DMA (ADMA) and FPD DMA (GDMA), channel n in *_clock_i(n) domain.
   --
   -- pl_ps_irq_i(n): PL to PS interrupt, PL_PS_IRQ0(n) for n < 8 (GIC
-  -- SPI 121 to 128), PL_PS_IRQ1(n-8) for n >= 8 (GIC SPI 136 to 143).
+  -- ID 121 to 128, device tree SPI 89 to 96), PL_PS_IRQ1(n-8) for
+  -- n >= 8 (GIC ID 136 to 143, device tree SPI 104 to 111).
   -- ps_pl_irq_lpd_o/ps_pl_irq_fpd_o: PS peripheral interrupts towards
   -- the PL, see UG1085 for the mapping.
   --
