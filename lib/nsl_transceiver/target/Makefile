@@ -36,10 +36,14 @@ vhdl-sources += target_series7_serdes.vhd
 endif
 endif
 
+# Other UltraScale+ parts: only the bulk IO backend, and its single
+# reference clock.
 ifneq ($(filter $(gthe4_parts),$(target_part)),)
 vhdl-sources += target_gthe4.vhd
 else
+ifneq ($(filter artixusp kintexusp virtexusp zynqusp,$(family)),)
 vhdl-sources += target_usp_serdes.vhd
+endif
 endif
 
 endif
