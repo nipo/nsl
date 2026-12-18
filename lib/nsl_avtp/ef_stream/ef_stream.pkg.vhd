@@ -10,7 +10,9 @@ use nsl_avtp.avtp.all;
 --
 -- A talker cuts records into fragments, one AVTPDU each.  A listener
 -- validates AVTPDUs of a set of streams and turns them into the
--- record fragment stream defined in nsl_pcapng.pcapng.
+-- record fragment stream defined in nsl_pcapng.pcapng.  A recorder
+-- turns each AVTPDU of any stream into one record of that stream,
+-- leaving record reassembly to software.
 --
 -- Common stream contract:
 --
@@ -173,6 +175,54 @@ package ef_stream is
 
       unknown_o : out std_ulogic;
       discontinuity_o : out std_ulogic
+      );
+  end component;
+
+  -- Recorder of AVTPDUs as they are, for any number of streams.
+  --
+  -- Input is one AVTPDU per frame (no ethernet header), as for the
+  -- listener.  Every frame with a valid header (subtype, sv,
+  -- version), whatever its stream, becomes one record of the record
+  -- fragment stream of nsl_pcapng.pcapng: a single fragment (first
+  -- and last flags) on track track_c, no drop count, its timestamp
+  -- the value of timestamp_i when the first beat of the frame is
+  -- accepted, its payload the AVTPDU header then the
+  -- stream_data_length payload bytes.  Ethernet padding is dropped.
+  -- Reassembly of records, sequence checks and stream demultiplexing
+  -- are left to the consumer of the records.
+  --
+  -- Frames shorter than the header, with an invalid header, a
+  -- stream_data_length that does not fit a fragment with the header,
+  -- or ending right after a header stating a payload are dropped.
+  -- A frame ending within its payload gives a fragment shorter than
+  -- its length field says, which the consumer discards.  Each of
+  -- these pulses invalid_o for one cycle.
+  --
+  -- Processing a frame takes 28/W cycles for the header, one cycle
+  -- for the check, 52/W cycles for the fragment prefix and the header
+  -- (input is stalled meanwhile) and one cycle per input payload or
+  -- padding beat.  Payload forwarding is a combinational path:
+  -- out_o.valid follows in_i.valid and in_o.ready follows
+  -- out_i.ready.  Prefix beats and invalid_o are registered.
+  component ef_stream_recorder is
+    generic(
+      in_config_c : nsl_amba.axi4_stream.config_t;
+      out_config_c : nsl_amba.axi4_stream.config_t;
+      track_c : natural := 0
+      );
+    port(
+      clock_i : in std_ulogic;
+      reset_n_i : in std_ulogic;
+
+      timestamp_i : in nsl_time.timestamp.timestamp_t;
+
+      in_i : in nsl_amba.axi4_stream.master_t;
+      in_o : out nsl_amba.axi4_stream.slave_t;
+
+      out_o : out nsl_amba.axi4_stream.master_t;
+      out_i : in nsl_amba.axi4_stream.slave_t;
+
+      invalid_o : out std_ulogic
       );
   end component;
 
