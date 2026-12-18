@@ -1,0 +1,26 @@
+name: amba_decoupler
+
+root:
+  name: top
+  deps:
+    - nsl_amba.axi4_stream
+    - nsl_amba.decoupler
+    - nsl_amba.stream_fifo
+    - nsl_data.endian
+    - nsl_simulation.assertions
+    - nsl_simulation.driver
+    - nsl_simulation.logging
+  sources:
+    - file_type: vhdl
+      files:
+        - src/bench.vhd
+        - src/tb.vhd
+
+output:
+  - name: simulation
+    topcell: tb
+    simulation:
+      success_regex: "Terminating with error level: 0"
+    outputs:
+      - type: simulation-log
+        path: simulation.log

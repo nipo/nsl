@@ -183,6 +183,9 @@ projects:
   - name: amba_axi4_stream_widener
     path: amba/axi4_stream_widener
     tags: [ghdl, yavs, simulation]
+  - name: amba_decoupler
+    path: amba/decoupler
+    tags: [ghdl, simulation]
   - name: amba_stream_packer
     path: amba/stream_packer
     tags: [ghdl, yavs, simulation]
