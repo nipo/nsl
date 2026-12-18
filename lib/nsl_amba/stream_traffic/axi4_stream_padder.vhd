@@ -69,6 +69,7 @@ begin
         end if;
 
         if reset_n_i = '0' then
+            r.in_state <= IN_RESET;
             r.out_state <= OUT_RESET;
         end if;
     end process;
