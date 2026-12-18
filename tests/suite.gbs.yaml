@@ -643,6 +643,9 @@ projects:
   - name: lifo
     path: lifo
     tags: [ghdl, yavs, simulation]
+  - name: max11331
+    path: max11331
+    tags: [ghdl, yavs, simulation]
   - name: mesochronous
     path: mesochronous
     tags: [ghdl, yavs, simulation]
