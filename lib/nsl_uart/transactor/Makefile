@@ -8,6 +8,7 @@ deps += nsl_clocking.async
 deps += nsl_amba.axi4_stream
 deps += nsl_data.cbor
 deps += nsl_data.fifo
+deps += nsl_memory.fifo
 deps += nsl_logic.bool
 deps += nsl_event.tick
 deps += nsl_signal_generator.frequency

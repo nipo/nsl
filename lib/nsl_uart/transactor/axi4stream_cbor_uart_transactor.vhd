@@ -2,7 +2,7 @@ library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;       
 
-library nsl_uart, nsl_bnoc, nsl_amba, nsl_data, nsl_logic, nsl_event, nsl_signal_generator, nsl_math;
+library nsl_uart, nsl_bnoc, nsl_amba, nsl_data, nsl_logic, nsl_event, nsl_signal_generator, nsl_math, nsl_memory;
 use nsl_uart.serdes.all;
 use nsl_data.cbor.all;
 
@@ -106,7 +106,6 @@ architecture rtl of axi4stream_cbor_uart_transactor is
     count       : natural range 0 to bstr_max_size_c + 8;
     flush_count : natural range 0 to bstr_max_size_c + 8;
     timeout     : unsigned(23 downto 0);  -- Counts 2x-baud ticks until flush
-    fifo        : nsl_data.bytestream.byte_string(0 to bstr_max_size_c + 7);
     
     encoded     : nsl_amba.axi4_stream.buffer_t;
     last        : boolean;
@@ -118,6 +117,13 @@ architecture rtl of axi4stream_cbor_uart_transactor is
   signal bnoc_tx_s, bnoc_rx_s: nsl_bnoc.pipe.pipe_bus_t;
 
   signal tick_s: std_ulogic;
+
+  -- Received bytes, waiting for their report: a memory FIFO, so that
+  -- its storage maps to RAM.
+  constant rx_depth_c : natural := bstr_max_size_c + 8;
+  signal rx_fifo_out_s : std_ulogic_vector(7 downto 0);
+  signal rx_fifo_out_valid_s, rx_fifo_out_ready_s : std_ulogic;
+  signal rx_fifo_in_ready_s : std_ulogic;
 begin
   
   reg: process(clock_i, reset_n_i)
@@ -130,26 +136,24 @@ begin
     end if;
   end process;
 
-  transition: process(cmd_i, r, bnoc_rx_s, bnoc_tx_s, rsp_i, tick_s)
+  transition: process(cmd_i, r, bnoc_rx_s, bnoc_tx_s, rsp_i, tick_s,
+                       rx_fifo_in_ready_s, rx_fifo_out_valid_s)
       variable cbr_encoded : nsl_data.bytestream.byte_stream;
       variable cbr_len : natural;
+      variable push, pop : boolean;
   begin
     rin <= r;
 
-    rin.fifo <= nsl_data.fifo.fifo_shift_data(storage => r.fifo,
-                                              fillness => r.count,
-                                              min_fill => 0,
-                                              valid => bnoc_rx_s.req.valid = '1', -- push
-                                              data => bnoc_rx_s.req.data,
-                                              ready => false -- no pop
-                                              );
-    rin.count <=  nsl_data.fifo.fifo_shift_fillness(storage => r.fifo,
-                                                    fillness => r.count,
-                                                    min_fill => 0,
-                                                    valid => bnoc_rx_s.req.valid = '1', -- push
-                                                    data => bnoc_rx_s.req.data,
-                                                    ready => false -- no pop
-                                                    );
+    -- Bytes in the FIFO, received and not reported yet
+    push := bnoc_rx_s.req.valid = '1' and rx_fifo_in_ready_s = '1';
+    pop := r.state = ST_RSP_DATA_PUT and r.flush_count > 0
+           and rx_fifo_out_valid_s = '1'
+           and nsl_amba.axi4_stream.is_ready(stream_config_c, rsp_i);
+    if push and not pop then
+      rin.count <= r.count + 1;
+    elsif pop and not push then
+      rin.count <= r.count - 1;
+    end if;
     
     case r.state is
       when ST_RESET =>
@@ -380,24 +384,12 @@ begin
         end if;
                   
       when ST_RSP_DATA_PUT =>
-        if r.flush_count > 0 and nsl_amba.axi4_stream.is_ready(stream_config_c, rsp_i) then
+        if pop then
           rin.flush_count <= r.flush_count - 1;
-          rin.fifo <= nsl_data.fifo.fifo_shift_data(
-            storage => r.fifo,
-            fillness => r.count,
-            valid => bnoc_rx_s.req.valid = '1', -- continue pushing if there's valid data
-            data => bnoc_rx_s.req.data,
-            ready => true
-            );
-          rin.count <=  nsl_data.fifo.fifo_shift_fillness(
-            storage => r.fifo,
-            fillness => r.count,
-            min_fill => 0,
-            valid => bnoc_rx_s.req.valid = '1', -- continue pushing if there's valid data
-            data => bnoc_rx_s.req.data,
-            ready => true
-            );
-        else
+          if r.flush_count = 1 then
+            rin.state <= ST_IDLE;
+          end if;
+        elsif r.flush_count = 0 then
           rin.state <= ST_IDLE;
         end if;
         
@@ -425,14 +417,14 @@ begin
     
   end process;
 
-  output: process(r, bnoc_tx_s, cmd_i)
+  output: process(r, bnoc_tx_s, cmd_i, rx_fifo_in_ready_s, rx_fifo_out_s, rx_fifo_out_valid_s)
   begin
     cmd_o <= nsl_amba.axi4_stream.accept(stream_config_c, false);
     rsp_o <= nsl_amba.axi4_stream.transfer_defaults(cfg => stream_config_c);
 
     bnoc_tx_s.req.valid <= '0';
     bnoc_tx_s.req.data <= (others => '-');
-    bnoc_rx_s.ack.ready <= nsl_logic.bool.to_logic(nsl_data.fifo.fifo_can_push(storage => r.fifo, fillness => r.count));
+    bnoc_rx_s.ack.ready <= rx_fifo_in_ready_s;
     
     case r.state is
       when ST_RESET =>
@@ -463,8 +455,10 @@ begin
         rsp_o <= nsl_amba.axi4_stream.next_beat(cfg => buffer_cfg_c, b => r.encoded, last => nsl_amba.axi4_stream.is_last(cfg => buffer_cfg_c, b => r.encoded) and r.last);
 
       when ST_RSP_DATA_PUT =>
-        bnoc_rx_s.ack.ready <= '1';
-        rsp_o <= nsl_amba.axi4_stream.transfer(cfg =>stream_config_c, bytes => nsl_data.bytestream.from_suv(r.fifo(0)), last => r.flush_count = 1);
+        rsp_o <= nsl_amba.axi4_stream.transfer(cfg => stream_config_c,
+                                               bytes => nsl_data.bytestream.from_suv(rx_fifo_out_s),
+                                               valid => r.flush_count /= 0 and rx_fifo_out_valid_s = '1',
+                                               last => r.flush_count = 1);
 
       when ST_RSP_PUT =>
         if r.rsp_success then
@@ -478,6 +472,29 @@ begin
 
     end case;
   end process;
+
+  rx_fifo_out_ready_s <= '1' when r.state = ST_RSP_DATA_PUT and r.flush_count /= 0
+                         and nsl_amba.axi4_stream.is_ready(stream_config_c, rsp_i)
+                         else '0';
+
+  rx_fifo: nsl_memory.fifo.fifo_homogeneous
+    generic map(
+      data_width_c => 8,
+      word_count_c => rx_depth_c,
+      clock_count_c => 1
+      )
+    port map(
+      reset_n_i => reset_n_i,
+      clock_i(0) => clock_i,
+
+      out_data_o => rx_fifo_out_s,
+      out_ready_i => rx_fifo_out_ready_s,
+      out_valid_o => rx_fifo_out_valid_s,
+
+      in_data_i => bnoc_rx_s.req.data,
+      in_valid_i => bnoc_rx_s.req.valid,
+      in_ready_o => rx_fifo_in_ready_s
+      );
 
   uart8: nsl_uart.transactor.uart8_dynamic_config
     port map(
