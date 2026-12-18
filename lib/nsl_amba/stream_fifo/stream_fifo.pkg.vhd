@@ -46,6 +46,27 @@ package stream_fifo is
       );
   end component;
 
+  -- Single-clock one-beat register slice. Valid and payload are
+  -- registered, ready is combinational (in_o.ready follows out_i.ready
+  -- in the same cycle). Breaks the forward path only, for about half
+  -- the registers of axi4_stream_slice and no payload multiplexer.
+  -- One beat per cycle, one cycle latency.
+  component axi4_stream_fwd_slice is
+    generic(
+      config_c : nsl_amba.axi4_stream.config_t
+      );
+    port(
+      clock_i : in std_ulogic;
+      reset_n_i : in std_ulogic;
+
+      in_i : in nsl_amba.axi4_stream.master_t;
+      in_o : out nsl_amba.axi4_stream.slave_t;
+
+      out_o : out nsl_amba.axi4_stream.master_t;
+      out_i : in nsl_amba.axi4_stream.slave_t
+      );
+  end component;
+
   -- Stream CDC. Does it by resynchronizing handshake both ways. Takes
   -- at most 2 slow + 2 fast clock cycles for one beat crossing.
   component axi4_stream_cdc is
