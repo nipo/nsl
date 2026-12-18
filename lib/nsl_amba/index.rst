@@ -37,6 +37,7 @@ Detailed description
    apb_routing/index
    axi_apb/index
    axi_m2m_dma/index
+   decoupler/index
    mm_fifo/index
    mm_logger/index
    ram/index

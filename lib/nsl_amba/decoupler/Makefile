@@ -1,0 +1,5 @@
+vhdl-sources += decoupler.pkg.vhd
+vhdl-sources += axi4_stream_decoupler.vhd
+vhdl-sources += decoupler_sequencer.vhd
+
+deps += nsl_amba.axi4_stream

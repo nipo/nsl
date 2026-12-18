@@ -9,6 +9,7 @@ packages += stream_fifo
 packages += stream_crc
 packages += stream_endpoint
 packages += packer
+packages += decoupler
 packages += stream_routing
 packages += apb_routing
 packages += mm_stream_adapter
