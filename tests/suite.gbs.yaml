@@ -1007,6 +1007,9 @@ projects:
   - name: avtp_loss
     path: avtp/loss
     tags: [ghdl, yavs, simulation]
+  - name: avtp_recorder
+    path: avtp/recorder
+    tags: [ghdl, yavs, simulation]
   - name: pcapng_ring_writer
     path: pcapng/ring_writer
     tags: [ghdl, yavs, simulation]
