@@ -1,0 +1,26 @@
+name: jtag_cbor_throughput
+
+root:
+  name: top
+  deps:
+    - nsl_jtag.cbor_transactor
+    - nsl_jtag.jtag
+    - nsl_event.tick
+    - nsl_simulation.driver
+    - nsl_simulation.logging
+    - nsl_amba.axi4_stream
+    - nsl_data.bytestream
+    - nsl_math.arith
+  sources:
+    - file_type: vhdl
+      files:
+        - src/tb.vhd
+
+output:
+  - name: simulation
+    topcell: tb
+    simulation:
+      success_regex: "Terminating with error level: 0"
+    outputs:
+      - type: simulation-log
+        path: simulation.log

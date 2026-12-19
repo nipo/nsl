@@ -622,6 +622,9 @@ projects:
   - name: jtag_cbor_full_test
     path: jtag_cbor/full_test
     tags: [ghdl, yavs, simulation]
+  - name: jtag_cbor_throughput
+    path: jtag_cbor/throughput
+    tags: [ghdl, yavs, simulation]
   - name: jtag_apb_master
     path: jtag_apb_master
     tags: [ghdl, simulation, jtag_apb_master, jtag_tap]
