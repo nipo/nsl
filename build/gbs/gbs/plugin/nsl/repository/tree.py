@@ -36,6 +36,7 @@ class NSLRepository(Repository):
         "verilog-sources": "verilog",
         "systemverilog-sources": "systemverilog",
         "xilinx-xdc-sources": "xilinx-xdc",
+        "xilinx-constraints-tcl-sources": "xilinx-constraints-tcl",
         "quartus-sdc-sources": "quartus-sdc",
         }
 
