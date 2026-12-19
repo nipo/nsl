@@ -235,8 +235,8 @@ begin
   -- plain BUFGCE for the bit clock does not match the insertion delay of
   -- the BUFGCE_DIV, and breaks the CLK to CLKDIV skew limit of the
   -- SERDES (UG571, component mode clocking). Their nets also share a
-  -- clock delay group (transceiver_cluster_usp_bulkio.xdc), which finds
-  -- them by instance name.
+  -- clock delay group of their own (transceiver_cluster_usp_bulkio.tcl),
+  -- which finds them by instance name.
   nsl_usp_bulkio_bit_bufg : BUFGCE_DIV
     generic map (
       BUFGCE_DIVIDE => 1,

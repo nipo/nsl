@@ -96,7 +96,7 @@ endif
 # Ultrscale+ bulkIO option
 ifneq ($(filter zynqusp% kintexusp% virtexusp% artixusp%,$(family)),)
 vhdl-sources += transceiver_cluster_usp_bulkio.vhd
-xilinx-xdc-sources += transceiver_cluster_usp_bulkio.xdc
+xilinx-constraints-tcl-sources += transceiver_cluster_usp_bulkio.tcl
 deps += nsl_clocking.pll
 deps += nsl_io.pad
 deps += nsl_io.serdes
