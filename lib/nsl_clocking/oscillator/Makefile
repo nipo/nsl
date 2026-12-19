@@ -8,7 +8,7 @@ ifneq ($(filter xc7%,$(target_part)),)
 vhdl-sources += clock_internal_7series.vhd
 endif
 else
-ifeq ($(tool),ghdl)
+ifneq ($(filter ghdl,$(tool))$(filter simulation,$(hwdep)),)
 vhdl-sources += clock_internal_sim.vhd
 endif
 endif
