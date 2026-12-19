@@ -281,3 +281,6 @@ Library organization
   matches markers, deserializes bytes and produces the tick strobe.
 * ``transceiver``: ``ntdp_tx`` and ``ntdp_rx`` assemble a protocol
   layer and a transport.
+* ``timebase``: ``ntdp_timebase`` steers a local time base from an
+  ``ntdp_rx``, through the ``nsl_time.discipline`` chain, with the
+  receiver tick latency compensated.
