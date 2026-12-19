@@ -202,20 +202,31 @@ edge. The sender knows it in advance: the tick edge happens a fixed
 248 bit cells after the start of the SOF of the same frame.
 
 A receiver recognizes the TICK marker only after its 8-UI preamble has
-been received. The tick strobe it produces therefore lags the wire
-edge by 8 UI plus a fixed pipeline latency, both of which are
-documented per implementation.
+been received. The last preamble UI always starts with an edge; the
+receiver times its tick strobe from that edge, so the strobe lags the
+tick edge by 7 UI plus a fixed number of receiver clock cycles, with
+one receiver clock cycle of quantization jitter. The exact figure is
+documented per implementation (see ``ntdp_bmc_rx``).
+
+A receiver only reports a TICK where one is expected: in the slot
+right after a complete frame (valid or not), or exactly one transport
+frame (512 UI) after the previous reported tick. This rejects false matches while
+clock recovery settles, and keeps ticks periodic across corrupted
+frames.
 
 Clock recovery and acquisition
 ------------------------------
 
-The receiver oversamples the line with a free-running clock and
-recovers the UI rate with ``nsl_event.tick.tick_extractor_self_clocking``
-(run length limit 3 UI), as the S/PDIF deserializer does.
+The receiver oversamples the line with a free-running clock. As the
+rate is fixed, there is nothing to learn: each UI is sampled half a
+UI after the edge that starts it, or one nominal UI after the previous
+sample when it starts without an edge. Edges are at most 3 UI apart,
+so the oscillators' tolerance does not matter, and edge timing jitter
+only moves the sampling point within the UI.
 
 Acquisition is:
 
-1. UI tick extractor locks on the line transitions.
+1. Line edges come at most 4 UI apart.
 2. A SOF or TICK preamble is matched in the transition domain. This
    sets bit cell alignment; there is no phase or polarity search.
 3. After SOF, 30 bytes are deserialized and handed to the protocol
@@ -234,8 +245,9 @@ ends). For instance, at 10 Mbit/s (20 MBd):
 * tick period / frame period: 25.6 µs (39.0625 kHz),
 * sideband throughput: up to 15 bytes per frame, 586 kB/s.
 
-The receiver oversampling clock must satisfy the same constraints as
-the ``nsl_spdif`` deserializer for the chosen UI rate.
+The receiver oversampling clock must be at least 6 cycles per UI. It
+is tested at 8 and 10 cycles per UI, with up to ±150 ppm between
+sender and receiver, and with random edge timing jitter.
 
 Receiver behavior
 =================

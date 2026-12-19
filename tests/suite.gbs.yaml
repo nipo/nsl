@@ -790,6 +790,9 @@ projects:
   - name: ntdp_framer
     path: ntdp/framer
     tags: [ghdl, yavs, simulation, ntdp]
+  - name: ntdp_link
+    path: ntdp/link
+    tags: [ghdl, yavs, simulation, ntdp]
   - name: padded
     path: padded
     tags: [ghdl, yavs, simulation]
