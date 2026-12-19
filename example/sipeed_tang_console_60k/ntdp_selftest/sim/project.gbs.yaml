@@ -1,0 +1,39 @@
+name: tang_console_60k_ntdp_selftest_sim
+
+root:
+  name: top
+  deps:
+    - nsl_ntdp.ntdp
+    - nsl_ntdp.transceiver
+    - nsl_time.timestamp
+    - nsl_time.clock
+    - nsl_time.pps
+    - nsl_time.discipline
+    - nsl_math.fixed
+    - nsl_clocking.async
+    - nsl_clocking.interdomain
+    - nsl_simulation.logging
+    - nsl_simulation.driver
+  sources:
+    - file_type: vhdl
+      files:
+        - ../src/selftest.pkg.vhd
+        - ../src/selftest_sender.vhd
+        - ../src/selftest_receiver.vhd
+        - ../src/selftest_pps_probe.vhd
+        - ../src/selftest_line_fault.vhd
+        - ../src/selftest_controller.vhd
+        - ../src/selftest_core.vhd
+        - tb.vhd
+
+output:
+  - name: simulation
+    topcell: tb
+    filter_vars:
+      hwdep: simulation
+    backend_config:
+      gbs.builtin.ghdl:
+        success_regex: "Terminating with error level: 0"
+    outputs:
+      - type: simulation-log
+        path: simulation.log
