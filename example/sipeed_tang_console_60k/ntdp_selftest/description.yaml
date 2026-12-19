@@ -1,0 +1,111 @@
+name: observer.observer_core
+
+# The rack is a Full Speed device on the board's USB2 connector, on a
+# 60 MHz clock from the sender's PLL.  The panel and the I2C analyzer
+# run on the controller clock (the FPGA internal oscillator), which
+# never stops: either side's reset leaves the rack alive.
+communication:
+  mode: usb
+
+instruments:
+  # Every clock of the design against the SoM crystal.
+  rates: !clock-measurer
+    reference: board
+    frequency: 50_000_000
+    clocks: [tx, usb, rx_ref, rx, ctl]
+    max_rate: 150_000_000
+
+  # Controller state.  Signed values are two's complement in their
+  # width.
+  panel: !control-status
+    clock: ctl
+
+    control:
+      line_cut: 1
+      line_invert: 1
+
+    status:
+      tx_pll_locked: 1
+      rx_pll_locked: 1
+      si5351_done: 1
+      rx_synced: 1
+      rx_locked: 1
+      tx_second:
+        width: 32
+      rx_second:
+        width: 32
+      # Last per-tick offset, receiver minus reference, ns.
+      rx_sample:
+        width: 32
+      # Last averaged offset handed to the servo, ns.
+      rx_offset:
+        width: 32
+      # Servo correction: receiver oscillator against the sender
+      # time base, ppb.
+      rx_ppb:
+        width: 24
+      # Receiver time at the sender PPS, sender time at the receiver
+      # PPS, ns from the nearest second.
+      probe_rx:
+        width: 32
+      probe_tx:
+        width: 32
+      # Controller cycles from the sender PPS to the receiver PPS.
+      coarse_skew:
+        width: 32
+      tx_pps:
+        width: 16
+      rx_pps:
+        width: 16
+      probe_rx_count:
+        width: 16
+      probe_tx_count:
+        width: 16
+      ticks:
+        width: 16
+      timed_ticks:
+        width: 16
+      frame_errors:
+        width: 16
+      seq_gaps:
+        width: 16
+      steps:
+        width: 16
+      measurements:
+        width: 16
+      sync_losses:
+        width: 16
+      tx_resets:
+        width: 16
+      rx_resets:
+        width: 16
+
+    tick-out:
+      - [ reset_tx ]
+      - [ reset_rx ]
+      - [ line_glitch ]
+      - [ si5351_init ]
+
+  # The SI5351 bus, run-length encoded on the controller clock so a
+  # whole initialization fits the buffer.
+  i2c: !logic-analyzer
+    storage:
+      buffer_depth_l2: 12
+      rle: true
+
+    capture:
+      max_windows: 1
+
+    trigger:
+      capabilities: edge
+
+    domains:
+      si5351:
+        clock: ctl
+        frequency: 52_500_000
+
+        signals:
+          scl:
+            trigger: true
+          sda:
+            trigger: true

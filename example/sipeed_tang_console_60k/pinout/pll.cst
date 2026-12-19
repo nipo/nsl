@@ -1,4 +1,8 @@
 IO_LOC  "pll_clk2_i"   V10;
-IO_PORT "pll_clk2_i"   IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=1.5;
+IO_PORT "pll_clk2_i"   IO_TYPE=LVCMOS15 PULL_MODE=NONE BANK_VCCIO=1.5;
 # PLL clk 0/1 goes to q0_refclk1
-# PLL i2c goes to debug bridge and is shared with DDC
+# PLL i2c goes to debug bridge and is shared with HDMI DDC
+IO_LOC  "pll_sda_io"   L13;
+IO_PORT "pll_sda_io"   IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=4 BANK_VCCIO=3.3;
+IO_LOC  "pll_scl_io"   M13;
+IO_PORT "pll_scl_io"   IO_TYPE=LVCMOS33 PULL_MODE=UP DRIVE=4 BANK_VCCIO=3.3;
