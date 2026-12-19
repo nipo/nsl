@@ -129,6 +129,65 @@ package discipline is
       );
   end component;
 
+  -- Turns timed ticks into discipline material, in the time base
+  -- clock domain.  A timed tick is a strobe on tick_i, synchronous to
+  -- clock_i, along with reference_i, the reference time of the event
+  -- the strobe marks (e.g. a time distribution protocol tick paired
+  -- with the time it carries).  Qualifying ticks is the caller's
+  -- business: only pulse tick_i when reference_i is meaningful.
+  --
+  -- On each tick, the local time is sampled and compared to the
+  -- reference plus input_delay_ns_c, the latency from the event to the
+  -- strobe:
+  --
+  --   offset = local - (reference + input_delay_ns_c)
+  --
+  -- local minus reference, servo currency.  An offset within
+  -- step_threshold_ns_c is shown on sample_o/sample_valid_o and
+  -- accumulated; every 2**average_l2_c such samples, their rounded
+  -- mean goes out on offset_o/offset_valid_o.  The servo gains fold
+  -- the measurement period in, so average_l2_c sets the measurement
+  -- rate: ticks every 51.2 us averaged by 2**14 give a measurement
+  -- every 0.84 s, the regime the servo defaults are tuned for.
+  -- Averaging also takes the strobe quantization out.
+  --
+  -- An offset beyond the threshold (including a tick seconds away
+  -- from local time) instead issues a step for
+  -- discipline_step_applier: step_reference_o is the reference time
+  -- at the strobe, step_sync_o the local time sampled with it.  The
+  -- running average is dropped.
+  --
+  -- Deasserting enable_i ignores ticks and drops the running average.
+  -- Ticks must be at least five clock_i cycles apart.
+  component discipline_tick_source is
+    generic(
+      average_l2_c : natural := 14;
+      step_threshold_ns_c : natural := 10000;
+      input_delay_ns_c : natural := 0
+      );
+    port(
+      clock_i : in std_ulogic;
+      reset_n_i : in std_ulogic;
+
+      enable_i : in std_ulogic := '1';
+
+      tick_i : in std_ulogic;
+      reference_i : in timestamp_t;
+
+      timestamp_i : in timestamp_t;
+
+      offset_o : out timestamp_nanosecond_offset_t;
+      offset_valid_o : out std_ulogic;
+
+      sample_o : out timestamp_nanosecond_offset_t;
+      sample_valid_o : out std_ulogic;
+
+      step_reference_o : out timestamp_t;
+      step_sync_o : out timestamp_t;
+      step_valid_o : out std_ulogic
+      );
+  end component;
+
   -- Names the seconds of a clock whose boundary alignment the PPS
   -- source already owns.  A time-of-day source describing the epoch
   -- that began at the PREVIOUS tick arms the setter with
