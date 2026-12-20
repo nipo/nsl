@@ -63,6 +63,14 @@ package stream_l2 is
   -- path delay; path_delay_valid_o tells a delay exchange completed
   -- since the lock, before which offsets take the delay as zero.
   -- locked_o reports a master is being tracked.
+  --
+  -- Without delay_req_c, the slave is one-way: it never sends, and
+  -- takes path_delay_i, a characterized master-to-slave delay in
+  -- nanoseconds, instead of measuring one. tx_o stays idle and
+  -- Delay_Resp messages are ignored; path_delay_o follows
+  -- path_delay_i, valid while locked. This suits links of constant
+  -- latency, where the master only has to broadcast Syncs.
+  -- path_delay_i is unused otherwise.
   component ptp_l2_slave is
     generic(
       config_c : config_t;
@@ -72,7 +80,8 @@ package stream_l2 is
       delay_req_period_c : natural := 1;
       sync_timeout_c : natural := 8;
       step_threshold_ns_c : natural := 100000000;
-      multicast_group_c : natural := 0
+      multicast_group_c : natural := 0;
+      delay_req_c : boolean := true
       );
     port(
       clock_i : in std_ulogic;
@@ -91,6 +100,8 @@ package stream_l2 is
       rx_o : out slave_t;
       tx_o : out master_t;
       tx_i : in slave_t;
+
+      path_delay_i : in timestamp_nanosecond_offset_t := (others => '0');
 
       offset_o : out timestamp_nanosecond_offset_t;
       offset_valid_o : out std_ulogic;

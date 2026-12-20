@@ -25,7 +25,8 @@ entity ptp_l2_slave is
     delay_req_period_c : natural := 1;
     sync_timeout_c : natural := 8;
     step_threshold_ns_c : natural := 100000000;
-    multicast_group_c : natural := 0
+    multicast_group_c : natural := 0;
+    delay_req_c : boolean := true
     );
   port(
     clock_i : in std_ulogic;
@@ -44,6 +45,8 @@ entity ptp_l2_slave is
     rx_o : out slave_t;
     tx_o : out master_t;
     tx_i : in slave_t;
+
+    path_delay_i : in timestamp_nanosecond_offset_t := (others => '0');
 
     offset_o : out timestamp_nanosecond_offset_t;
     offset_valid_o : out std_ulogic;
@@ -665,7 +668,7 @@ begin
 
     transition: process(r, enable_i, clock_identity_i, tx_capture_time_i,
                         tx_strobe_i, tick_s, send_done_s,
-                        msg_valid_s, msg_s) is
+                        msg_valid_s, msg_s, path_delay_i) is
       variable mpd_v: ns_t;
       variable mt_v: natural;
     begin
@@ -676,7 +679,9 @@ begin
       rin.msg_ack <= false;
       rin.own_id <= own_identity(clock_identity_i);
 
-      if r.mpd_valid then
+      if not delay_req_c then
+        mpd_v := r.pdelay;
+      elsif r.mpd_valid then
         mpd_v := r.mpd;
       else
         -- Before any delay exchange completes, the one-way delay is
@@ -704,7 +709,7 @@ begin
             rin.dreq_timer <= r.dreq_timer - 1;
           else
             rin.dreq_timer <= delay_req_period_c - 1;
-            rin.dreq_pending <= true;
+            rin.dreq_pending <= delay_req_c;
           end if;
 
           if r.dreq_open then
@@ -769,7 +774,7 @@ begin
                 rin.ret <= ST_T1_READY;
               end if;
 
-            elsif mt_v = ptp_msg_delay_resp_c then
+            elsif mt_v = ptp_msg_delay_resp_c and delay_req_c then
               if r.locked and r.t3_valid
                 and r.master_id = msg_s.source_id
                 and r.dreq_sent = msg_seq(msg_s)
@@ -940,6 +945,10 @@ begin
           rin.state <= ST_IDLE;
         end if;
       end if;
+
+      if not delay_req_c then
+        rin.pdelay <= resize(path_delay_i, ns_t'length);
+      end if;
     end process;
 
     moore: process(r) is
@@ -955,7 +964,11 @@ begin
       step_sync_o <= r.step_sync;
       step_valid_o <= to_logic(r.step_valid);
       path_delay_o <= resize(r.pdelay, timestamp_nanosecond_offset_t'length);
-      path_delay_valid_o <= to_logic(r.mpd_valid);
+      if delay_req_c then
+        path_delay_valid_o <= to_logic(r.mpd_valid);
+      else
+        path_delay_valid_o <= to_logic(r.locked);
+      end if;
       locked_o <= to_logic(r.locked);
     end process;
   end block;
