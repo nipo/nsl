@@ -1,4 +1,5 @@
 vhdl-sources += ef_stream.pkg.vhd
+vhdl-sources += ef_stream_multi_talker.vhd
 vhdl-sources += ef_stream_talker.vhd
 vhdl-sources += ef_stream_listener.vhd
 vhdl-sources += ef_stream_recorder.vhd

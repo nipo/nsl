@@ -81,10 +81,19 @@ its fragment is complete, so stream_data_length and the last flag are
 known; the next fragment fills while the current one drains, keeping
 the output busy on long records.  A whole record is never stored.
 
-Several talkers sharing a port are merged with
-:vhdl:component:`nsl_amba.stream_routing.axi4_stream_funnel`.  As
-every frame is one fragment, a long record never holds the port for
-more than one frame.
+Several streams sharing a port are best sent by
+:vhdl:component:`nsl_avtp.ef_stream.ef_stream_multi_talker`: one
+fragmenter, emitter and set of FIFOs for all streams, with frame and
+record sequences kept per stream.  Streams take turns by whole
+records, electing the next one costs a cycle between records.
+Generics and ``timestamp_i`` are common to all streams.  As a stream
+holds the talker for a whole record, sources should offer records at
+the input rate, from a FIFO for instance.
+
+Talkers of their own can also be merged with
+:vhdl:component:`nsl_amba.stream_routing.axi4_stream_funnel`, at the
+cost of one fragment of storage each.  As every frame is one
+fragment, a long record never holds the port for more than one frame.
 
 Listener
 --------

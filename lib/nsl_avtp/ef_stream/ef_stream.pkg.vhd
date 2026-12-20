@@ -89,6 +89,52 @@ package ef_stream is
       );
   end component;
 
+  -- Talker for stream_count_c streams, sharing one fragmenter, one
+  -- emitter and their FIFOs.
+  --
+  -- Every stream s behaves as an ef_stream_talker: input in_i(s) is
+  -- one frame per record, stream_id_i(s) its stream id, drop_i(s) its
+  -- drop indication, and frame and record sequences are kept per
+  -- stream.  Generics apply to all streams, timestamp_i too.
+  --
+  -- Streams take turns by whole records: between two records, the
+  -- talker spends one cycle electing the next stream offering a beat,
+  -- round robin from the one after the last elected.  Only the elected
+  -- stream may have in_o(s).ready set, until the last beat of its
+  -- record is accepted.  A stream sending a record slowly holds the
+  -- others meanwhile, so sources should provide records at the input
+  -- rate (e.g. from a FIFO).
+  --
+  -- Output is the AVTPDUs of all streams, one at a time, in fragment
+  -- order.  Latency and storage are those of ef_stream_talker, for
+  -- all streams together.
+  --
+  -- With stream_count_c = 1, there is no election cycle and the
+  -- component behaves as ef_stream_talker.
+  component ef_stream_multi_talker is
+    generic(
+      in_config_c : nsl_amba.axi4_stream.config_t;
+      out_config_c : nsl_amba.axi4_stream.config_t;
+      max_payload_c : positive;
+      producer_timestamp_c : boolean := false;
+      stream_count_c : positive
+      );
+    port(
+      clock_i : in std_ulogic;
+      reset_n_i : in std_ulogic;
+
+      stream_id_i : in avtp_stream_id_vector(0 to stream_count_c-1);
+      timestamp_i : in nsl_time.timestamp.timestamp_t;
+      drop_i : in std_ulogic_vector(0 to stream_count_c-1) := (others => '0');
+
+      in_i : in nsl_amba.axi4_stream.master_vector(0 to stream_count_c-1);
+      in_o : out nsl_amba.axi4_stream.slave_vector(0 to stream_count_c-1);
+
+      out_o : out nsl_amba.axi4_stream.master_t;
+      out_i : in nsl_amba.axi4_stream.slave_t
+      );
+  end component;
+
   -- Listener for track_count_c streams.
   --
   -- stream_id_i(t) is the stream accepted on track t.  When an id is
