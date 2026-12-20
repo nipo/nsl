@@ -51,6 +51,7 @@ entity ptp_l2_slave is
     step_sync_o : out timestamp_t;
     step_valid_o : out std_ulogic;
     path_delay_o : out timestamp_nanosecond_offset_t;
+    path_delay_valid_o : out std_ulogic;
     locked_o : out std_ulogic
     );
 end entity;
@@ -954,6 +955,7 @@ begin
       step_sync_o <= r.step_sync;
       step_valid_o <= to_logic(r.step_valid);
       path_delay_o <= resize(r.pdelay, timestamp_nanosecond_offset_t'length);
+      path_delay_valid_o <= to_logic(r.mpd_valid);
       locked_o <= to_logic(r.locked);
     end process;
   end block;

@@ -60,7 +60,9 @@ package stream_l2 is
   -- capture time of its arrival; hand both to
   -- nsl_time.discipline.discipline_step_applier, which adds the
   -- local time elapsed since.  path_delay_o holds the last mean
-  -- path delay.  locked_o reports a master is being tracked.
+  -- path delay; path_delay_valid_o tells a delay exchange completed
+  -- since the lock, before which offsets take the delay as zero.
+  -- locked_o reports a master is being tracked.
   component ptp_l2_slave is
     generic(
       config_c : config_t;
@@ -96,6 +98,7 @@ package stream_l2 is
       step_sync_o : out timestamp_t;
       step_valid_o : out std_ulogic;
       path_delay_o : out timestamp_nanosecond_offset_t;
+      path_delay_valid_o : out std_ulogic;
       locked_o : out std_ulogic
       );
   end component;
