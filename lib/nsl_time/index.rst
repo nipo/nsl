@@ -26,7 +26,10 @@ In the library, there are:
   `skew <skew>`_-currency measurement stream into a frequency
   correction, and drivers applying it to `clock <clock>`_'s
   adjustable increment or to a DAC pulling a VCTCXO.  Sources (PTP,
-  PPS, custom protocols) and sinks stay interchangeable.
+  PPS, custom protocols) and sinks stay interchangeable.  Time bases
+  running at exactly the reference frequency skip the servo: a
+  one-shot synchronizer corrects the phase once, then only checks
+  the measurements stay within a tolerance.
 
 The discipline blocks pair with a GNSS receiver through
 `nsl_ublox <../nsl_ublox/index>`_ for a GPS-disciplined grandmaster.

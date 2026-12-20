@@ -240,6 +240,60 @@ package discipline is
       );
   end component;
 
+  -- Synchronizes a clock once, then checks it stays synchronized,
+  -- for time bases whose frequency is exactly the reference's (e.g.
+  -- clocks derived from a common oscillator): only the phase has to
+  -- be recovered, no servo runs.
+  --
+  -- It takes the discipline material of a source on the command
+  -- clock: steps go to step_o/step_sync_o/step_valid_o for
+  -- discipline_step_applier, offsets are counted.  ready_i qualifies
+  -- offsets as complete measurements, e.g. once a protocol knows the
+  -- path delay; offsets while it is low are ignored.  After the last
+  -- step, settle_count_c qualified offsets are skipped, then the next
+  -- one is corrected: adj_o/adj_set_o, in the time base domain, pulse
+  -- once with its opposite, for the nanosecond_adj port of
+  -- nsl_time.clock.clock_adjustable.  This exact correction also
+  -- takes out the constant lag of the step applier.
+  --
+  -- synced_o then rises and the time base is never touched again.
+  -- Each later qualified offset shows on offset_o; one beyond
+  -- tolerance_ns_c, or any step request, sets incoherent_o, sticky.
+  -- restart_i clears it and synchronizes again.
+  component discipline_sync_once is
+    generic(
+      settle_count_c : natural := 2;
+      tolerance_ns_c : natural := 100
+      );
+    port(
+      reset_n_i : in std_ulogic;
+
+      clock_i : in std_ulogic;
+
+      restart_i : in std_ulogic := '0';
+      ready_i : in std_ulogic := '1';
+
+      offset_i : in timestamp_nanosecond_offset_t;
+      offset_valid_i : in std_ulogic;
+
+      step_i : in timestamp_t;
+      step_sync_i : in timestamp_t;
+      step_valid_i : in std_ulogic;
+
+      step_o : out timestamp_t;
+      step_sync_o : out timestamp_t;
+      step_valid_o : out std_ulogic;
+
+      synced_o : out std_ulogic;
+      incoherent_o : out std_ulogic;
+      offset_o : out timestamp_nanosecond_offset_t;
+
+      rtc_clock_i : in std_ulogic;
+      adj_o : out timestamp_nanosecond_offset_t;
+      adj_set_o : out std_ulogic
+      );
+  end component;
+
   -- Computes the code of a DAC pulling a VCTCXO whose frequency
   -- swings by full_scale_ppb_c across the code range, centered on
   -- midscale: mid + freq_offset_ppb_i * 2**dac_width_c /
