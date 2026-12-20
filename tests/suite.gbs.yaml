@@ -745,6 +745,9 @@ projects:
   - name: ptp_two_nodes
     path: ptp/two_nodes
     tags: [ghdl, yavs, simulation]
+  - name: ptp_sync_once
+    path: ptp/sync_once
+    tags: [ghdl, yavs, simulation]
   - name: ptp_master_fields
     path: ptp/master_fields
     tags: [ghdl, yavs, simulation]
