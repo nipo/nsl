@@ -18,7 +18,10 @@ use nsl_line_coding.ibm_8b10b."=";
 --   intact, user(0) low,
 -- - a frame corrupted on the line (/V/ in place of a data byte)
 --   arrives with user(0) high on its last beat, and the next one
---   is clean again.
+--   is clean again,
+-- - SFD strobes pulse once per frame on the line, the cycle after the
+--   SFD symbol is sent or received, and never otherwise: the frame
+--   dropped before link up gives none.
 entity tb is
 end entity;
 
@@ -47,6 +50,11 @@ architecture arch of tb is
   signal a_link_up_s, b_link_up_s : std_ulogic;
 
   signal a_tx_m_s, a_rx_m_s, b_tx_m_s, b_rx_m_s : master_t;
+  -- SFD strobes, then their counts: A transmit, B receive, B
+  -- transmit, A receive.
+  signal sfd_s : std_ulogic_vector(0 to 3);
+  type count_vector is array (natural range <>) of natural;
+  signal sfd_count_s : count_vector(0 to 3);
   signal a_tx_s_s, a_rx_s_s, b_tx_s_s, b_rx_s_s : slave_t;
 
   function frame_data(seed, len : natural) return byte_string is
@@ -155,6 +163,49 @@ begin
   b_p2m_s.align_ready <= '1';
   b_p2m_s.clk_cor <= '0';
 
+  -- Each strobe must follow the SFD symbol of a frame, on the
+  -- driver's side of the line, by one cycle.
+  sfd_watch: for i in 0 to 3 generate
+    signal symbol_s : nsl_line_coding.ibm_8b10b.data_t;
+  begin
+    symbol_s <= a_m2p_s.symbol when i = 0
+                else b_p2m_s.symbol when i = 1
+                else b_m2p_s.symbol when i = 2
+                else a_p2m_s.symbol;
+
+    watch: process(clock_s, reset_n_s) is
+      variable preamble_v, expected_v : boolean;
+    begin
+      if rising_edge(clock_s) then
+        assert (sfd_s(i) = '1') = expected_v
+          report "SFD strobe " & to_string(i) & " is "
+          & to_string(sfd_s(i)) & " where "
+          & boolean'image(expected_v) & " is expected"
+          severity failure;
+        if sfd_s(i) = '1' then
+          sfd_count_s(i) <= sfd_count_s(i) + 1;
+        end if;
+
+        expected_v := false;
+        if symbol_s = nsl_line_coding.ibm_8b10b.K27_7 then
+          preamble_v := true;
+        elsif preamble_v and symbol_s.control = '0'
+          and symbol_s.data = x"d5" then
+          preamble_v := false;
+          expected_v := true;
+        elsif symbol_s.control = '1' then
+          preamble_v := false;
+        end if;
+      end if;
+
+      if reset_n_s = '0' then
+        preamble_v := false;
+        expected_v := false;
+        sfd_count_s(i) <= 0;
+      end if;
+    end process;
+  end generate;
+
   a_tx: process is
   begin
     done_s(0) <= '0';
@@ -201,6 +252,14 @@ begin
       end if;
     end loop;
 
+    wait for 1 us;
+    assert sfd_count_s(0) = ab_lengths_c'length
+      and sfd_count_s(1) = ab_lengths_c'length
+      report "A to B SFD strobes: " & to_string(sfd_count_s(0))
+      & " sent, " & to_string(sfd_count_s(1)) & " received, "
+      & to_string(ab_lengths_c'length) & " frames"
+      severity failure;
+
     done_s(1) <= '1';
     wait;
   end process;
@@ -232,6 +291,14 @@ begin
                    frame_data(100 + i, ba_lengths_c(i)), false);
     end loop;
 
+    wait for 1 us;
+    assert sfd_count_s(2) = ba_lengths_c'length
+      and sfd_count_s(3) = ba_lengths_c'length
+      report "B to A SFD strobes: " & to_string(sfd_count_s(2))
+      & " sent, " & to_string(sfd_count_s(3)) & " received, "
+      & to_string(ba_lengths_c'length) & " frames"
+      severity failure;
+
     done_s(3) <= '1';
     wait;
   end process;
@@ -257,6 +324,8 @@ begin
       sgmii_o => a_m2p_s,
       sgmii_i => a_p2m_s,
       link_up_o => a_link_up_s,
+      tx_sfd_o => sfd_s(0),
+      rx_sfd_o => sfd_s(3),
       rx_o => a_rx_m_s,
       rx_i => a_rx_s_s,
       tx_i => a_tx_m_s,
@@ -273,6 +342,8 @@ begin
       sgmii_o => b_m2p_s,
       sgmii_i => b_p2m_s,
       link_up_o => b_link_up_s,
+      tx_sfd_o => sfd_s(2),
+      rx_sfd_o => sfd_s(1),
       rx_o => b_rx_m_s,
       rx_i => b_rx_s_s,
       tx_i => b_tx_m_s,

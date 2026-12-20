@@ -32,6 +32,9 @@ architecture arch of tb is
   signal data_diff_rx_1                         : nsl_io.diff.diff_pair;
   signal data_diff_tx_2                         : nsl_io.diff.diff_pair;
   signal data_diff_rx_2                         : nsl_io.diff.diff_pair;
+  -- SFD strobes of the frame sent from 1 to 2, and their counts
+  signal tx_sfd_1, rx_sfd_2                     : std_ulogic;
+  signal tx_sfd_count_s, rx_sfd_count_s         : natural := 0;
 
   constant frame_tx_1_c : byte_string := from_hex(
     "02000000feed00deadbeef"
@@ -62,8 +65,27 @@ begin
     committed_check("Check 1", committed_i_s2.req, committed_i_s2.ack, clock125_delayed_s,
                   frame_tx_1_c, true, LOG_LEVEL_FATAL);
 
+    assert tx_sfd_count_s = 1 and rx_sfd_count_s = 1
+      report "SFD strobes: " & integer'image(tx_sfd_count_s) & " sent, "
+      & integer'image(rx_sfd_count_s) & " received, for one frame"
+      severity failure;
+
     done_s(1) <= '1';
     wait;
+  end process;
+
+  sfd_count_1: process(clock125_s)
+  begin
+    if rising_edge(clock125_s) and tx_sfd_1 = '1' then
+      tx_sfd_count_s <= tx_sfd_count_s + 1;
+    end if;
+  end process;
+
+  sfd_count_2: process(clock125_delayed_s)
+  begin
+    if rising_edge(clock125_delayed_s) and rx_sfd_2 = '1' then
+      rx_sfd_count_s <= rx_sfd_count_s + 1;
+    end if;
   end process;
 
   -- SGMII number 1
@@ -78,6 +100,7 @@ begin
       sgmii_o      => sgmii_m2p1,
       sgmii_i      => sgmii_p2m1,
       link_speed_i => LINK_SPEED_1000,
+      tx_sfd_o     => tx_sfd_1,
       rx_o         => committed_i_s1.req,
       rx_i         => committed_i_s1.ack,
       tx_i         => committed_o_s1.req,
@@ -107,6 +130,7 @@ begin
       sgmii_o      => sgmii_m2p2,
       sgmii_i      => sgmii_p2m2,
       link_speed_i => LINK_SPEED_1000,
+      rx_sfd_o     => rx_sfd_2,
       rx_o         => committed_i_s2.req,
       rx_i         => committed_i_s2.ack,
       tx_i         => committed_o_s2.req,
