@@ -1061,6 +1061,9 @@ projects:
   - name: avtp_loss
     path: avtp/loss
     tags: [ghdl, yavs, simulation]
+  - name: avtp_multi_talker
+    path: avtp/multi_talker
+    tags: [ghdl, yavs, simulation]
   - name: avtp_recorder
     path: avtp/recorder
     tags: [ghdl, yavs, simulation]
