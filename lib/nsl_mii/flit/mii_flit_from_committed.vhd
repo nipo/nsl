@@ -22,7 +22,8 @@ entity mii_flit_from_committed is
     underrun_o : out std_ulogic;
     packet_o : out std_ulogic;
     flit_o : out mii_flit_t;
-    ready_i : in std_ulogic
+    ready_i : in std_ulogic;
+    sfd_o : out std_ulogic
     );
 end entity;
 
@@ -266,4 +267,6 @@ begin
     end case;
   end process;
   
+  sfd_o <= '1' when r.out_state = OUT_SFD and ready_i = '1' else '0';
+
 end architecture;

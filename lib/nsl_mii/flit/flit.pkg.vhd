@@ -35,13 +35,20 @@ package flit is
       -- When implementing a Phy, this can be mapped to CRS.
       packet_o : out std_ulogic;
       flit_o : out mii_flit_t;
-      ready_i : in std_ulogic
+      ready_i : in std_ulogic;
+      -- Set in the cycle the SFD flit is taken (ready_i set),
+      -- combinationally from ready_i.
+      sfd_o : out std_ulogic
       );
   end component;
 
   -- Every frame starting with a valid preamble and SFD yields
   -- exactly one packet, a frame without any data byte yields a one
   -- byte packet flagged in error.
+  --
+  -- sfd_o is set in the cycle the SFD flit of such a frame is taken
+  -- (valid_i set), combinationally from the flit input: one pulse per
+  -- packet, in packet order.
   component mii_flit_to_committed is
     port(
       clock_i : in std_ulogic;
@@ -51,7 +58,8 @@ package flit is
       valid_i : in std_ulogic;
 
       committed_o : out nsl_bnoc.committed.committed_req;
-      committed_i : in nsl_bnoc.committed.committed_ack
+      committed_i : in nsl_bnoc.committed.committed_ack;
+      sfd_o : out std_ulogic
       );
   end component;
 
@@ -71,7 +79,9 @@ package flit is
         underrun_o : out std_ulogic;
         packet_o   : out std_ulogic;
         flit_o     : out mii_flit_t;
-        ready_i    : in  std_ulogic
+        ready_i    : in  std_ulogic;
+        -- As for mii_flit_from_committed
+        sfd_o      : out std_ulogic
     );
   end component;
 
@@ -87,7 +97,9 @@ package flit is
         valid_i : in std_ulogic;
 
         out_o : out master_t;
-        out_i : in  slave_t
+        out_i : in  slave_t;
+        -- As for mii_flit_to_committed
+        sfd_o : out std_ulogic
     );
   end component;
 

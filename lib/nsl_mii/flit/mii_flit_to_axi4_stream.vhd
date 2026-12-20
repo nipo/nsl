@@ -16,7 +16,8 @@ entity mii_flit_to_axi4_stream is
         valid_i : in std_ulogic;
 
         out_o : out master_t;
-        out_i : in  slave_t
+        out_i : in  slave_t;
+        sfd_o : out std_ulogic
     );
 end entity;
 
@@ -219,5 +220,10 @@ begin
                 null;
         end case;
     end process;
+
+    sfd_o <= '1' when r.in_state = IN_PRE and valid_i = '1'
+             and flit_i.valid = '1' and flit_i.error = '0'
+             and flit_i.data = x"d5"
+             else '0';
 
 end architecture;

@@ -15,7 +15,8 @@ entity mii_flit_to_committed is
     valid_i : in std_ulogic;
 
     committed_o : out nsl_bnoc.committed.committed_req;
-    committed_i : in nsl_bnoc.committed.committed_ack
+    committed_i : in nsl_bnoc.committed.committed_ack;
+    sfd_o : out std_ulogic
     );
 end entity;
 
@@ -212,4 +213,9 @@ begin
     end case;
   end process;
   
+  sfd_o <= '1' when r.in_state = IN_PRE and valid_i = '1'
+           and flit_i.valid = '1' and flit_i.error = '0'
+           and flit_i.data = x"d5"
+           else '0';
+
 end architecture;
