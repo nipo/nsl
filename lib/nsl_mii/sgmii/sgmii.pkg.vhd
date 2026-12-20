@@ -59,6 +59,15 @@ package sgmii is
   type sgmii_m2p_vector is array (natural range <>) of sgmii_m2p_t;
   type sgmii_p2m_vector is array (natural range <>) of sgmii_p2m_t;
 
+  -- 1000BASE-X / SGMII PCS, auto-negotiation and frame adapters, at
+  -- one byte per clock_i cycle.
+  --
+  -- tx_sfd_o and rx_sfd_o pulse for one cycle, in the clock_i domain,
+  -- in the cycle after the start frame delimiter symbol of a frame is
+  -- presented on sgmii_o (transmit) or taken from sgmii_i (receive).
+  -- Transmit pulses only come for frames that go on the line, receive
+  -- pulses match the packets on rx_o one to one, in order, as
+  -- nsl_mii.timestamping.timestamping_rx_tagger expects.
   component sgmii_driver is
     generic (
       sgmii_mode_c : boolean := false;
@@ -73,6 +82,10 @@ package sgmii is
 
       link_speed_i : in  link_speed_t := LINK_SPEED_1000;
       link_up_o : out std_ulogic;
+
+      -- Frame timestamping strobes, see below.
+      tx_sfd_o : out std_ulogic;
+      rx_sfd_o : out std_ulogic;
 
       rx_o : out nsl_bnoc.committed.committed_req;
       rx_i : in  nsl_bnoc.committed.committed_ack;
@@ -113,6 +126,10 @@ package sgmii is
 
       link_speed_i : in  link_speed_t := LINK_SPEED_1000;
       link_up_o    : out std_ulogic;
+
+      -- Frame timestamping strobes, as for sgmii_driver.
+      tx_sfd_o : out std_ulogic;
+      rx_sfd_o : out std_ulogic;
 
       rx_o : out nsl_amba.axi4_stream.master_t;
       rx_i : in  nsl_amba.axi4_stream.slave_t;

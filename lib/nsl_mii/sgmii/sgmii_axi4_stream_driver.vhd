@@ -30,6 +30,9 @@ entity sgmii_axi4_stream_driver is
     link_speed_i : in  link_speed_t := LINK_SPEED_1000;
     link_up_o : out std_ulogic;
 
+    tx_sfd_o : out std_ulogic;
+    rx_sfd_o : out std_ulogic;
+
     rx_o : out nsl_amba.axi4_stream.master_t;
     rx_i : in  nsl_amba.axi4_stream.slave_t;
 
@@ -64,6 +67,7 @@ architecture beh of sgmii_axi4_stream_driver is
   -- Adapter side and PCS side of the transmit flit stream
   signal tx_flit_s, pcs_flit_s : mii_flit_t;
   signal tx_flit_ready_s, pcs_flit_ready_s : std_ulogic;
+  signal tx_sfd_s, rx_sfd_s : std_ulogic;
 
 begin
 
@@ -149,7 +153,8 @@ begin
       flit_i => rx_flit_s,
       valid_i => rx_flit_valid_s,
       out_o => rx_o,
-      out_i => rx_i
+      out_i => rx_i,
+      sfd_o => rx_sfd_s
       );
 
   pcs_tx: work.sgmii.sgmii_pcs_tx
@@ -180,8 +185,23 @@ begin
       underrun_o => open,
       packet_o => open,
       flit_o => tx_flit_s,
-      ready_i => tx_flit_ready_s
+      ready_i => tx_flit_ready_s,
+      sfd_o => tx_sfd_s
       );
+
+  -- SFD strobes, registered. Discarded frames do not strobe.
+  sfd: process(clock_i, reset_n_i) is
+  begin
+    if rising_edge(clock_i) then
+      tx_sfd_o <= tx_sfd_s and pcs_flit_s.valid;
+      rx_sfd_o <= rx_sfd_s;
+    end if;
+
+    if reset_n_i = '0' then
+      tx_sfd_o <= '0';
+      rx_sfd_o <= '0';
+    end if;
+  end process;
 
   autoneg: work.sgmii.sgmii_autoneg
     generic map(

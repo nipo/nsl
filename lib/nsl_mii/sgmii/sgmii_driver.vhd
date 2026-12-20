@@ -23,6 +23,9 @@ entity sgmii_driver is
     link_speed_i : in  link_speed_t := LINK_SPEED_1000;
     link_up_o : out std_ulogic;
 
+    tx_sfd_o : out std_ulogic;
+    rx_sfd_o : out std_ulogic;
+
     rx_o : out nsl_bnoc.committed.committed_req;
     rx_i : in  nsl_bnoc.committed.committed_ack;
 
@@ -55,6 +58,8 @@ architecture beh of sgmii_driver is
   signal s_align_rst : std_ulogic;
 
   signal s_loss_connect_rst_n : std_ulogic;
+
+  signal s_tx_sfd, s_rx_sfd : std_ulogic;
 
 begin  -- architecture beh
 
@@ -112,7 +117,8 @@ begin  -- architecture beh
       valid_i => s_rx_valid_2_commit,
 
       committed_o => rx_o,
-      committed_i => rx_i
+      committed_i => rx_i,
+      sfd_o => s_rx_sfd
       );
 
   -- TX side --------------------------------------------------------------------------------
@@ -144,8 +150,23 @@ begin  -- architecture beh
       committed_o => tx_o,
 
       flit_o => s_tx_flit,
-      ready_i => s_tx_flit_ready
+      ready_i => s_tx_flit_ready,
+      sfd_o => s_tx_sfd
       );
+
+  -- SFD strobes, registered.
+  sfd: process(clock_i, reset_n_i) is
+  begin
+    if rising_edge(clock_i) then
+      tx_sfd_o <= s_tx_sfd;
+      rx_sfd_o <= s_rx_sfd;
+    end if;
+
+    if reset_n_i = '0' then
+      tx_sfd_o <= '0';
+      rx_sfd_o <= '0';
+    end if;
+  end process;
 
   -- Auto negotiation ----------------------------------------------------------------------
   sgmii_autoneg_1 : work.sgmii.sgmii_autoneg
