@@ -6,7 +6,8 @@ ifneq ($(filter xc6slx%,$(target_part)),)
 vhdl-sources += jtag_tap_register_spartan6.vhd
 vhdl-sources += jtag_user_tap_spartan6.vhd
 endif
-ifneq ($(filter xc7%,$(target_part)),)
+# BSCANE2 is the same primitive in 7-series and UltraScale+
+ifneq ($(filter xc7%,$(target_part))$(filter zynqusp% kintexusp% virtexusp% artixusp%,$(family)),)
 vhdl-sources += jtag_tap_register_7series.vhd
 vhdl-sources += jtag_user_tap_series7.vhd
 endif
