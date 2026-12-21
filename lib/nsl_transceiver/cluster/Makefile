@@ -14,13 +14,14 @@ deps += nsl_math.int_ext
 # included, so a testbench can exercise them without the primitive
 # they end up driving.
 vhdl-sources += transceiver_utils.pkg.vhd
+vhdl-sources += transceiver_sideband.pkg.vhd
 vhdl-sources += lane_aligner.vhd
 vhdl-sources += lane_gearbox.vhd
 vhdl-sources += transceiver_config_gtpe2.vhd
 vhdl-sources += gtpe2_pll_reset_fsm.vhd
 vhdl-sources += gtpe2_reset_fsm.vhd
 vhdl-sources += transceiver_config_gthe4.vhd
-vhdl-sources += gthe4_cpll_reset_fsm.vhd
+vhdl-sources += gthe4_pll_reset_fsm.vhd
 vhdl-sources += gthe4_reset_fsm.vhd
 vhdl-sources += transceiver_config_gtxe2.vhd
 vhdl-sources += gtxe2_reset_fsm.vhd
@@ -53,22 +54,28 @@ endif
 # Series 7 parts with GTX quads, as their part names start.
 gtxe2_parts := xc7z030% xc7z035% xc7z045% xc7z100% xc7k% xq7z030% xq7z045% xq7z100% xq7k%
 
+# Artix and Kintex UltraScale+ parts with GTH quads, as their part
+# names start; the others have GTY ones. The parts of the Zynq
+# UltraScale+ family go by their family.
+gthe4_parts := xcau7p% xcau10p% xcau15p% xcku9p% xcku11p% xcku13p% xcku15p%
+
 ifeq ($(hwdep),xilinx)
 
 deps += nsl_data.bytestream
 deps += nsl_clocking.distribution
 deps += nsl_clocking.async
+deps += nsl_clocking.interdomain
 deps += nsl_synthesis.assertion
 
-# The two cluster files below reach their channel primitive through
+# The GTHE4, GTPE2 and GTXE2 files below reach their channel primitive through
 # "library unisim", which Vivado resolves on its own. Every other
 # Xilinx primitive in NSL is declared locally with a BOX_TYPE
 # attribute instead, so no lib/unisim preparation is needed; these
-# two files are the exception and still have to be converted. Until
+# three files are the exception and still have to be converted. Until
 # they are, they cannot be analysed outside Vivado, which is why
 # everything testable has been kept out of them.
 
-ifneq ($(filter zynqusp%,$(family)),)
+ifneq ($(filter zynqusp%,$(family))$(filter $(gthe4_parts),$(target_part)),)
 vhdl-sources += transceiver_cluster_gthe4.vhd
 endif
 

@@ -46,11 +46,14 @@ architecture arch of tb is
   constant sync_c : nsl_transceiver.lane.sync_t := (
     comma_value => (0 => comma_c, others => x"00"),
     comma_mask => (0 => x"ff", others => x"00"),
+    comma_k => "1000",
     comma_byte_count => 1,
     comma_negated => false,
     clock_correction_pattern => (0 => comma_c, 1 => d16_2_c, others => x"00"),
+    clock_correction_k => "1000",
     clock_correction_byte_count => 2,
     idle_pattern => (0 => comma_c, 1 => d16_2_c, others => x"00"),
+    idle_k => "1000",
     idle_byte_count => 2
     );
 

@@ -52,6 +52,8 @@ package lane is
   -- layout. These carry what the portable fields cannot express,
   -- which makes an adapter using them target-specific: anything the
   -- named fields or the aux bits above cover belongs there instead.
+  -- A lane configured with ``pipe_sideband`` has the layout of
+  -- nsl_transceiver.transceiver_sideband.
   constant max_control_width_c : natural := 64;
   constant max_status_width_c : natural := 32;
   subtype control_t is std_ulogic_vector(max_control_width_c-1 downto 0);
@@ -105,6 +107,10 @@ package lane is
   -- Worst-case alignment / framing pattern width.
   constant max_pattern_byte_count_c : natural := 4;
   subtype pattern_t is byte_string(0 to max_pattern_byte_count_c-1);
+  -- Which bytes of a pattern are control symbols, bit i for byte i,
+  -- for an encoding that has them (the K codes of 8b/10b). An
+  -- encoding without control symbols ignores it.
+  subtype pattern_k_t is std_ulogic_vector(0 to max_pattern_byte_count_c-1);
 
   -- Word alignment and rate-matching parameters. All vectors are
   -- sized to the worst case; the byte-count fields declare how many
@@ -115,6 +121,7 @@ package lane is
     -- declares which bits of the value are care bits.
     comma_value : pattern_t;
     comma_mask : pattern_t;
+    comma_k : pattern_k_t;
     comma_byte_count : natural range 0 to max_pattern_byte_count_c;
     -- True when the comma the receiver should look for is the
     -- bitwise negation of comma_value. Used on transceivers lacking
@@ -122,23 +129,31 @@ package lane is
     -- with reversed differential polarity.
     comma_negated : boolean;
     -- Rate-matching sequence the receiver may add/remove from the
-    -- stream as elastic buffer fill demands.
+    -- stream as elastic buffer fill demands. Protocols differ in
+    -- how many of its bytes are control symbols: 1000BASE-X
+    -- rate-matches on /K28.5/D16.2/, USB on the SKP ordered set,
+    -- K28.1 K28.1.
     clock_correction_pattern : pattern_t;
+    clock_correction_k : pattern_k_t;
     clock_correction_byte_count : natural range 0 to max_pattern_byte_count_c;
     -- Pattern emitted on TX when the upstream adapter does not have
     -- a word to send (i.e. tx.m.valid = '0').
     idle_pattern : pattern_t;
+    idle_k : pattern_k_t;
     idle_byte_count : natural range 0 to max_pattern_byte_count_c;
   end record;
 
   constant null_sync_c : sync_t := (
     comma_value => (others => (others => '-')),
     comma_mask => (others => (others => '0')),
+    comma_k => (others => '0'),
     comma_byte_count => 0,
     comma_negated => false,
     clock_correction_pattern => (others => (others => '-')),
+    clock_correction_k => (others => '0'),
     clock_correction_byte_count => 0,
     idle_pattern => (others => (others => '-')),
+    idle_k => (others => '0'),
     idle_byte_count => 0
     );
 
@@ -165,6 +180,24 @@ package lane is
   -- encoding, alignment, line rate, PLL/ref-clock routing, analog
   -- tuning. How a given vendor macroblock fulfils this contract is
   -- internal to the cluster entity.
+  --
+  -- The last three fields are for protocols with a PHY Interface
+  -- (PIPE), such as USB 3, and only known to the GTHE4 backend.
+  --
+  -- ``spread_spectrum`` tells the far end spreads its clock, 0 to
+  -- -5000 ppm of its nominal rate: the receiver has to track it.
+  -- GTHE4 sets its clock recovery and its elastic buffer for it, and
+  -- narrows its internal receive path for the buffer to follow such
+  -- an offset.
+  --
+  -- ``pipe_sideband`` gives the lane the run time controls and the
+  -- statuses of nsl_transceiver.transceiver_sideband, through the
+  -- control and status vectors, and turns its electrical idle
+  -- detector on (rx_master_t.elec_idle). Without it a backend leaves
+  -- the control vector alone, whatever the adapter drives there.
+  --
+  -- ``receiver_detect`` lets the transmitter look for a receiver at
+  -- the far end of the line, on request of the sideband.
   type config_t is
   record
     enabled : boolean;
@@ -179,6 +212,9 @@ package lane is
     loopback : loopback_mode_t;
     sync : sync_t;
     analog : analog_t;
+    spread_spectrum : boolean;
+    pipe_sideband : boolean;
+    receiver_detect : boolean;
   end record;
 
   type config_vector is array (natural range <>) of config_t;
@@ -194,7 +230,10 @@ package lane is
     polarity_invert_rx : boolean := false;
     loopback : loopback_mode_t := LOOPBACK_NONE;
     sync : sync_t := null_sync_c;
-    analog : analog_t := default_analog_c
+    analog : analog_t := default_analog_c;
+    spread_spectrum : boolean := false;
+    pipe_sideband : boolean := false;
+    receiver_detect : boolean := false
     ) return config_t;
 
   constant disabled_lane_c : config_t := (
@@ -209,7 +248,10 @@ package lane is
     polarity_invert_rx => false,
     loopback => LOOPBACK_NONE,
     sync => null_sync_c,
-    analog => default_analog_c
+    analog => default_analog_c,
+    spread_spectrum => false,
+    pipe_sideband => false,
+    receiver_detect => false
     );
 
   -- TX path: signals driven by the adapter into the transceiver.
@@ -386,7 +428,10 @@ package body lane is
     polarity_invert_rx : boolean := false;
     loopback : loopback_mode_t := LOOPBACK_NONE;
     sync : sync_t := null_sync_c;
-    analog : analog_t := default_analog_c
+    analog : analog_t := default_analog_c;
+    spread_spectrum : boolean := false;
+    pipe_sideband : boolean := false;
+    receiver_detect : boolean := false
     ) return config_t
   is
     variable ret : config_t;
@@ -403,7 +448,10 @@ package body lane is
       polarity_invert_rx => polarity_invert_rx,
       loopback => loopback,
       sync => sync,
-      analog => analog
+      analog => analog,
+      spread_spectrum => spread_spectrum,
+      pipe_sideband => pipe_sideband,
+      receiver_detect => receiver_detect
       );
     return ret;
   end function;

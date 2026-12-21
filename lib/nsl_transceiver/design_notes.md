@@ -195,7 +195,11 @@ index, user clock group index, per-direction polarity invert,
 loopback mode, `sync_t` and `analog_t`.
 
 `sync_t` carries comma value/mask/length, a `comma_negated` flag,
-clock-correction pattern and idle pattern. `comma_negated` exists
+clock-correction pattern and idle pattern, each pattern with K flags
+telling which of its bytes are control symbols. The flags exist
+because protocols differ there: 1000BASE-X rate-matches on
+/K28.5/D16.2/, one control symbol then a data one, USB on its SKP
+ordered set, K28.1 K28.1. `comma_negated` exists
 because transceivers without runtime RX polarity invert need to be
 given a negated comma pattern at elaboration when the upstream device
 sends with reversed differential polarity.
@@ -384,47 +388,77 @@ The current implementation has been tested on hardware along with the SGMII adap
 Various data rates work, along with various PLL configurations.
 
 ## GTHE4 backend
-This wraps the `GTHE4_CHANNEL` primitives. One channel
-corresponds to one lane. Therefore, the cluster configuration instantiates
-one `GTHE4_CHANNEL` per lane. See UG576 for more information.
+This wraps one `GTHE4_CHANNEL` per lane and, when the lanes run from
+the quad PLL, one `GTHE4_COMMON`. It carries 1000BASE-X and SGMII,
+CUFF, raw words, test patterns, and USB 3 Gen 1 through the sideband.
+See UG576; the header of `transceiver_cluster_gthe4` has the lane
+options, the status bits and the register map.
 
-Various features have been implemented thus far although in a somewhat
-limited use-case for now. Features include:
+* The VCO frequency of `plls(0)` picks the PLL: QPLL0 from 9.8 GHz on,
+  the PLL of each channel below. AMD supports the channel PLL only
+  with the calibration block of its wizard, which is not there: prefer
+  the quad PLL.
+* All lanes run at one line rate, 12.5 Gb/s at most.
+* `ENCODING_PRBS`, `ENCODING_RAW` and `ENCODING_8B10B`, the latter
+  through the codec of the channel. The comma is K28.5. The clock
+  correction sequence (1, 2 or 4 bytes) comes from `sync_t`.
+* The attributes come from `transceiver_config_gthe4`, whose functions
+  were compared with the output of AMD's wizard over line rates,
+  widths, encodings and equalizers.
+* The transmit clock comes from the programmable divider of the
+  transmitter and one `BUFG_GT`: no MMCM. A lane with clock correction
+  receives on it.
+* `pipe_sideband` gives a lane all the controls and statuses of
+  `transceiver_sideband`, the reset of the receiver, its termination
+  and the hold of its clock recovery included. `receiver_detect` adds
+  the detection of a receiver. UG576
+  describes it for PCI Express, but the PCI Express mode
+  (`PCS_PCIE_EN`) stays off: with it the decoder gives EDB for every
+  code group it rejects instead of the ten bits received, and the USB 3
+  PIPE adapter, outside nsl, cannot recognise LFPS. The detection
+  answers without it, with a receiver present, on an XCAU15P.
+* The clock recovery is held (`RXCDRHOLD`) when the sideband asks for
+  it, which the USB 3 PIPE adapter, outside nsl, does while no data
+  comes in. Left free on an idle line it failed two USB 3 trainings out
+  of three on an XCAU15P, more than one symbol in ten in error; held,
+  none out of 40.
+  The attribute `RXCDR_HOLD_DURING_EIDLE` gives the same result, but
+  takes the squelch alone, and UG576 p213 advises against it on lossy
+  channels.
+* The termination has no port. The backend writes `RX_CM_SEL` (address
+  0x61, bits 1:0) through the dynamic reconfiguration port, sharing it
+  with the configuration bus.
+* The out of band detector runs on the stable clock divided to
+  6.67 MHz at most: it needs transitions in every period of its clock
+  (UG576 equation 4-1), and the half periods of the USB 3.0 LFPS go
+  up to 50 ns.
 
-* Using any reference clock pin (east, west, etc.)
-* Use up to all four lanes in the quad (each with their own configuration)
-* 8B/10B encoding (built-in feature of the GTH transceiver)
-* Polarity inversion
-* Loopback configuration (any mode)
-* Integrated reset state machines (for `GTHE4_CHANNEL`)
-* The CPLL is used for each `GTHE4_CHANNEL` so that each lane "owns" its clocking
-  scheme
-* Automatic resolution of PLL/MMCM parameters given the user-specified reference
-  clock frequency, PLL frequency, and line rate
-* Variable data width on user-end (automatic placement of gearboxes and MMCM
-  depending on the data width)
-* Automatic alignment management
-* PRBS encoding through the built-in generator and checker
+Two choices need an explanation:
 
-Some features remain to be implemented:
+* **The receiver of a `spread_spectrum` lane works on 2 bytes.** With 4
+  bytes the channel adds one clock correction sequence at most for each
+  group of them, whatever its length. The USB 3 transmitter may hold
+  four pairs of SKP back during a packet (USB 3.2 6.4.3): the elastic
+  buffer then empties when the far end runs slow. With 2 bytes inside,
+  `RXUSRCLK` runs at twice `RXUSRCLK2` (UG576 table 4-48), through one
+  more `BUFG_GT`, and every pair counts. Simulation with AMD's model, at
+  -5000 ppm and groups of 3 or 4 pairs: one packet in three lost with
+  4 bytes, none with 2 bytes and the latencies below.
+* **`CLK_COR_MIN_LAT` and `CLK_COR_MAX_LAT` are 18 and 22 for such a
+  lane**, above the wizard's 11 and 14: the buffer needs the margin at
+  the longest interval between two groups. In the same simulation 13
+  and 16 lose one packet in two, 16 and 20 lose one in a hundred at
+  -5250 ppm, 18 and 22 none.
 
-* For now all lanes share the same clocking scheme. This can be extended to ensure that
-  each lane manages its own rate for the case where one lane may need to run at a
-  different speed than the other.
-* The alignment requires the protocol to indicate to the cluster when the incoming
-  data is valid. This could be improved by passing the alignment words as a configuration
-  so that no sideband signals are required for alignment.
-* Other encoding schemes such as 64B/66B (supported natively by the GTH transceiver)
-* APB to DRP bridge
-* More flexible clocking scheme. Currently assumptions are made regarding the clock rate.
-  The clock rate is automatically calculated based on user-side data width and GTH
-  interface data width. The elastic buffer inside the GTH transceiver crosses the recovered
-  clock domain for the user, so `TXOUTCLK2` is the only clock currently being used and both
-  lane clock outputs present it. Future implementations may desire to separate the RX path
-  from the TX path, in which case the two outputs become distinct.
+Not there: 64B/66B and the other codecs of the channel, one line rate
+per lane, spread spectrum on the transmitter (UG576 p57 to 58 has the
+method), the calibration block of the channel PLL.
 
-The current implementation has been tested on hardware along with the SGMII adapter and driver.
-Various data rates work, along with various PLL configurations.
+State: SGMII ran on hardware with the version before the quad PLL, the
+configuration bus and the sideband came in. The present one was checked
+with AMD's simulation model (PLL, resets, data in both directions with
+a frequency offset, receiver detection, USB 3 training up to U0), and
+passes timing in an XCAU15P-2. It has not run on a board yet.
 
 ## GTXE2 backend
 This wraps one `GTXE2_COMMON` and one `GTXE2_CHANNEL` per lane, on the
@@ -509,11 +543,14 @@ Functional gaps, roughly in dependency order:
    validated against GW5A, GTPE2 and GTHE4, which are all 8b/10b
    quads of the same general shape. An Altera primitive is the next
    real test of its portability.
-7. **The GT backends hardcode `sync_t`.** `analog_t` reaches no
+7. **The GTPE2 backend hardcodes `sync_t`.** `analog_t` reaches no
    primitive input, and none of the comma, clock-correction or idle
    patterns a lane configures reach one either: `ALIGN_MCOMMA_VALUE`,
    `ALIGN_PCOMMA_VALUE`, `CLK_COR_SEQ_1_*` and `CLK_COR_SEQ_2_*` are
    written as literals, and the literals are the 1000BASE-X ordered
    sets (K28.5 then D16.2 or D21.5). Any lane that is not SGMII will
    align and rate-match on the wrong patterns while `is_valid()`
-   accepts its configuration.
+   accepts its configuration. The GTHE4 backend takes
+   `CLK_COR_SEQ_1_*` from the pattern and its K flags, and rejects a
+   comma or an idle pattern it cannot honour. The GTXE2 one carries
+   no 8b/10b lane.

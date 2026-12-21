@@ -7,6 +7,7 @@ root:
     - nsl_simulation.assertions
     - nsl_simulation.logging
     - nsl_transceiver.cluster
+    - nsl_math.int_ext
   sources:
     - file_type: vhdl
       files:

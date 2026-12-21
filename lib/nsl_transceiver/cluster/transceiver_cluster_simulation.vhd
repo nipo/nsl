@@ -59,16 +59,12 @@ end entity;
 -- forgets to drive an output is the defect this model exists to
 -- catch, and an undriven std_ulogic compares equal to nothing.
 --
--- Two reads of lane.sync_t are the model's own, because no backend
--- had made them before:
---
--- - the first byte of each pattern names a control symbol and the
---   rest name data symbols, which is the shape every 8b/10b
---   protocol uses (1000BASE-X aligns on /K28.5/ and rate-matches on
---   /K28.5/D16.2/);
--- - a lane configured with no clock-correction sequence cannot
---   absorb a rate difference at all, so rather than silently
---   corrupt the stream the model reports the overrun.
+-- Which bytes of the comma, clock-correction and idle patterns are
+-- control symbols comes from their K flags in lane.sync_t. One read
+-- of it is the model's own, because no backend had made it before: a
+-- lane configured with no clock-correction sequence cannot absorb a
+-- rate difference at all, so rather than silently corrupt the stream
+-- the model reports the overrun.
 architecture simulation of transceiver_cluster is
 
   -- Symbols travel from the bit recovery process to the word process
@@ -432,12 +428,7 @@ begin
 
               for i in 0 to byte_count_c-1 loop
                 word_v(i).data := cfg_c.sync.idle_pattern(idle_phase_v);
-                -- The first byte of a pattern names a control symbol.
-                if idle_phase_v = 0 then
-                  word_v(i).control := '1';
-                else
-                  word_v(i).control := '0';
-                end if;
+                word_v(i).control := cfg_c.sync.idle_k(idle_phase_v);
                 idle_phase_v := (idle_phase_v + 1) mod cfg_c.sync.idle_byte_count;
               end loop;
             end if;
@@ -654,7 +645,7 @@ begin
             & " polarity_invert_rx"
             severity failure;
           comma_v.data := cfg_c.sync.comma_value(0);
-          comma_v.control := '1';
+          comma_v.control := cfg_c.sync.comma_k(0);
           comma_mask_v := cfg_c.sync.comma_mask(0);
         end if;
 
@@ -718,7 +709,7 @@ begin
               if aligned_s /= '1' then
                 -- Hunting: every bit is a candidate boundary, and
                 -- the comma is the symbol that confirms one.
-                if code_error_v = '0' and sym_v.control = '1'
+                if code_error_v = '0' and sym_v.control = comma_v.control
                   and (sym_v.data and comma_mask_v)
                      = (comma_v.data and comma_mask_v) then
                   aligned_s <= '1';
@@ -733,7 +724,7 @@ begin
                   store_wptr_s <= wptr_v;
                 end if;
               elsif rehunt_v and code_error_v = '0'
-                and sym_v.control = '1'
+                and sym_v.control = comma_v.control
                 and (sym_v.data and comma_mask_v)
                    = (comma_v.data and comma_mask_v) then
                 -- The comma says where the boundary is, so the
@@ -865,10 +856,8 @@ begin
 
           for i in 0 to cfg_c.sync.clock_correction_byte_count-1 loop
             e_v := store_s((rptr + i) mod store_depth_c);
-            if e_v.sym.data /= cfg_c.sync.clock_correction_pattern(i) then
-              return false;
-            end if;
-            if i = 0 and e_v.sym.control /= '1' then
+            if e_v.sym.data /= cfg_c.sync.clock_correction_pattern(i)
+              or e_v.sym.control /= cfg_c.sync.clock_correction_k(i) then
               return false;
             end if;
           end loop;
@@ -884,11 +873,7 @@ begin
           variable e_v : rx_symbol_t;
         begin
           e_v.sym.data := cfg_c.sync.clock_correction_pattern(phase);
-          if phase = 0 then
-            e_v.sym.control := '1';
-          else
-            e_v.sym.control := '0';
-          end if;
+          e_v.sym.control := cfg_c.sync.clock_correction_k(phase);
           e_v.code_error := '0';
           e_v.disparity_error := '0';
           e_v.disparity := '0';

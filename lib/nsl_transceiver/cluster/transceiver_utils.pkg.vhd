@@ -61,24 +61,23 @@ package transceiver_utils is
   -- gthe4_reset_fsm.vhd
   component gthe4_reset_fsm is
     generic(
-      timeout_delay_c           : natural;
-      gt_pwr_delay_c            : natural
+      settle_delay_c : natural;
+      timeout_delay_c : natural
       );
     port(
-      clock_i   : in std_ulogic;
+      clock_i : in std_ulogic;
       reset_n_i : in std_ulogic;
 
-      power_good_i     : in std_ulogic;
-      pll_locked_i     : in std_ulogic;
-      pll_reset_done_i : in std_ulogic;
-      pma_rst_done_i   : in std_ulogic;
-      rst_done_i       : in std_ulogic;
+      request_i : in std_ulogic;
+      pll_locked_i : in std_ulogic;
+      pma_reset_done_i : in std_ulogic;
+      progdiv_reset_done_i : in std_ulogic := '1';
+      reset_done_i : in std_ulogic;
 
-      progdiv_rst_done_i : in std_ulogic := '1';
-
-      gth_rst_o     : out std_ulogic;
-      progdiv_rst_o : out std_ulogic;
-      ready_o       : out std_ulogic
+      gt_reset_o : out std_ulogic;
+      progdiv_reset_o : out std_ulogic;
+      user_ready_o : out std_ulogic;
+      done_o : out std_ulogic
       );
   end component;
 
@@ -146,20 +145,23 @@ package transceiver_utils is
       );
   end component;
 
-  -- Reset sequencer for the CPLL of a GTHE4 channel, see
-  -- gthe4_cpll_reset_fsm.vhd
-  component gthe4_cpll_reset_fsm is
+  -- Reset sequencer for a PLL of a GTHE4 quad, the one of the common
+  -- block or the one of a channel, see gthe4_pll_reset_fsm.vhd
+  component gthe4_pll_reset_fsm is
     generic(
-      hold_delay_c : natural
+      hold_delay_c : natural;
+      timeout_delay_c : natural
       );
     port(
-      clock_i   : in std_ulogic;
+      clock_i : in std_ulogic;
       reset_n_i : in std_ulogic;
 
+      request_i : in std_ulogic := '0';
       power_good_i : in std_ulogic;
+      locked_i : in std_ulogic;
 
-      pll_pd_o : out std_ulogic;
-      done_o   : out std_ulogic
+      pll_reset_o : out std_ulogic;
+      done_o : out std_ulogic
       );
   end component;
 

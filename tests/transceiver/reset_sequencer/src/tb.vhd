@@ -102,65 +102,126 @@ begin
 
   end block;
 
-  -- GTHE4 channel PLL ----------------------------------------------
+  -- GTHE4 PLL ------------------------------------------------------
 
-  cpll_sequencer: block
+  gthe4_pll_sequencer: block
 
     constant hold_delay_c : natural := 12;
+    constant timeout_delay_c : natural := 40;
 
-    signal power_good_s, pd_s, ready_s : std_ulogic;
+    signal power_good_s, request_s, locked_s, reset_s, ready_s : std_ulogic;
 
   begin
 
-    dut: nsl_transceiver.transceiver_utils.gthe4_cpll_reset_fsm
+    dut: nsl_transceiver.transceiver_utils.gthe4_pll_reset_fsm
       generic map(
-        hold_delay_c => hold_delay_c
+        hold_delay_c => hold_delay_c,
+        timeout_delay_c => timeout_delay_c
         )
       port map(
         clock_i => clock_s,
         reset_n_i => reset_n_s,
+        request_i => request_s,
         power_good_i => power_good_s,
-        pll_pd_o => pd_s,
+        locked_i => locked_s,
+        pll_reset_o => reset_s,
         done_o => ready_s
         );
 
     check: process
-      constant ctxt : log_context := "gthe4 cpll reset";
+      constant ctxt : log_context := "gthe4 pll reset";
       variable elapsed_v : natural;
+
+      -- Cycles until a signal of the sequencer has the value asked
+      -- for.
+      procedure wait_reset(value : std_ulogic; limit : natural; what : string) is
+      begin
+        elapsed_v := 0;
+        while reset_s /= value loop
+          wait until rising_edge(clock_s);
+          elapsed_v := elapsed_v + 1;
+          assert elapsed_v < limit
+            report "gthe4 pll reset: " & what
+            severity failure;
+        end loop;
+      end procedure;
     begin
       done_s(1) <= '0';
       power_good_s <= '0';
+      request_s <= '0';
+      locked_s <= '0';
 
       wait until reset_n_s = '1';
 
-      assert_equal(ctxt, "powered down out of reset", pd_s, '1', FAILURE);
+      assert_equal(ctxt, "held out of reset", reset_s, '1', FAILURE);
 
-      -- Both conditions gate the power-up, so a supply that never
-      -- comes good must leave the sequencer waiting.
+      -- The reference clock buffer gives nothing without power, so a
+      -- supply that never comes good must leave the PLL waiting.
       for i in 0 to 2 * hold_delay_c loop
         wait until rising_edge(clock_s);
       end loop;
 
-      assert_equal(ctxt, "still powered down without power good",
-                   pd_s, '1', FAILURE);
+      assert_equal(ctxt, "still held without power good",
+                   reset_s, '1', FAILURE);
       assert_equal(ctxt, "not done without power good",
                    ready_s, '0', FAILURE);
 
       power_good_s <= '1';
+      wait_reset('0', hold_delay_c + 8, "power good never released the pll");
 
-      elapsed_v := 0;
-      while ready_s /= '1' loop
+      -- The hold is the time the reference clock takes to come: one
+      -- cut short is a PLL that starts without a reference.
+      assert elapsed_v >= hold_delay_c
+        report "gthe4 pll reset: the hold was cut short"
+        severity failure;
+
+      log_info(ctxt, "released the pll "
+               & integer'image(elapsed_v) & " cycles after power good");
+
+      -- A PLL that does not lock is not left there.
+      wait_reset('1', timeout_delay_c + 8, "no second try without lock");
+      assert elapsed_v >= timeout_delay_c
+        report "gthe4 pll reset: the pll did not get its time to lock"
+        severity failure;
+      assert_equal(ctxt, "not done without lock", ready_s, '0', FAILURE);
+
+      wait_reset('0', hold_delay_c + 8, "the second try never came");
+      assert elapsed_v >= hold_delay_c
+        report "gthe4 pll reset: the hold of the second try was cut short"
+        severity failure;
+
+      locked_s <= '1';
+      for i in 0 to 3 loop
         wait until rising_edge(clock_s);
-        elapsed_v := elapsed_v + 1;
-        assert elapsed_v < 16
-          report "gthe4 cpll reset: power good never released the sequence"
-          severity failure;
+      end loop;
+      assert_equal(ctxt, "done once locked", ready_s, '1', FAILURE);
+
+      for i in 0 to 2 * timeout_delay_c loop
+        wait until rising_edge(clock_s);
+        assert_equal(ctxt, "left alone while locked", reset_s, '0', FAILURE);
+        assert_equal(ctxt, "still done", ready_s, '1', FAILURE);
       end loop;
 
-      assert_equal(ctxt, "powered up once done", pd_s, '0', FAILURE);
+      log_info(ctxt, "retried until the pll locked");
 
-      log_info(ctxt, "powered the cpll up "
-               & integer'image(elapsed_v) & " cycles after power good");
+      -- A reference that stops takes the lock away.
+      locked_s <= '0';
+      wait_reset('1', 4, "losing the lock left the pll alone");
+      assert_equal(ctxt, "not done after losing the lock", ready_s, '0', FAILURE);
+
+      locked_s <= '1';
+      wait_reset('0', hold_delay_c + 8, "no third try");
+      for i in 0 to 3 loop
+        wait until rising_edge(clock_s);
+      end loop;
+      assert_equal(ctxt, "done again", ready_s, '1', FAILURE);
+
+      request_s <= '1';
+      wait_reset('1', 4, "the request was ignored");
+      request_s <= '0';
+      wait_reset('0', hold_delay_c + 8, "the pll stayed in reset after the request");
+
+      log_info(ctxt, "started over on loss of lock and on request");
 
       done_s(1) <= '1';
       wait;
@@ -312,137 +373,226 @@ begin
 
   direction_sequencer: block
 
-    constant timeout_delay_c : natural := 1024;
-    constant gt_pwr_delay_c : natural := 8;
+    constant settle_delay_c : natural := 8;
+    constant timeout_delay_c : natural := 64;
 
-    signal power_good_s, pll_locked_s, pll_reset_done_s : std_ulogic;
-    signal pma_rst_done_s, rst_done_s, progdiv_rst_done_s : std_ulogic;
-    signal gth_rst_s, progdiv_rst_s, ready_s : std_ulogic;
+    -- What the model of the channel answers to: the bench keeps each
+    -- of its answers back in turn.
+    signal pma_works_s, divider_works_s, digital_works_s : std_ulogic;
+    -- Cycles the analog part takes to drop its flag.
+    constant pma_drop_delay_c : natural := 5;
+
+    signal request_s, pll_locked_s : std_ulogic;
+    signal pma_done_s, divider_done_s, reset_done_s : std_ulogic;
+    signal gt_reset_s, divider_reset_s, user_ready_s, ready_s : std_ulogic;
 
   begin
 
     dut: nsl_transceiver.transceiver_utils.gthe4_reset_fsm
       generic map(
-        timeout_delay_c => timeout_delay_c,
-        gt_pwr_delay_c => gt_pwr_delay_c
+        settle_delay_c => settle_delay_c,
+        timeout_delay_c => timeout_delay_c
         )
       port map(
         clock_i => clock_s,
         reset_n_i => reset_n_s,
-        power_good_i => power_good_s,
+        request_i => request_s,
         pll_locked_i => pll_locked_s,
-        pll_reset_done_i => pll_reset_done_s,
-        pma_rst_done_i => pma_rst_done_s,
-        rst_done_i => rst_done_s,
-        progdiv_rst_done_i => progdiv_rst_done_s,
-        gth_rst_o => gth_rst_s,
-        progdiv_rst_o => progdiv_rst_s,
-        ready_o => ready_s
+        pma_reset_done_i => pma_done_s,
+        progdiv_reset_done_i => divider_done_s,
+        reset_done_i => reset_done_s,
+        gt_reset_o => gt_reset_s,
+        progdiv_reset_o => divider_reset_s,
+        user_ready_o => user_ready_s,
+        done_o => ready_s
         );
 
-    -- Stands in for the channel: the reset-done flags drop while the
-    -- reset is asserted and come back a few cycles after it is
-    -- released. The programmable divider answers the same way.
+    -- Stands in for the channel: the analog part and the divider run
+    -- a few cycles after their reset is released, the digital part
+    -- once it is told the user clock is stable.
     channel: process(clock_s)
-      variable delay_v : natural range 0 to 4 := 0;
+      variable pma_v, divider_v, digital_v : natural range 0 to 16 := 0;
     begin
       if rising_edge(clock_s) then
-        if gth_rst_s = '1' then
-          delay_v := 4;
-          pma_rst_done_s <= '0';
-          rst_done_s <= '0';
-        elsif delay_v /= 0 then
-          delay_v := delay_v - 1;
+        if gt_reset_s = '1' then
+          if pma_v = 0 then
+            pma_done_s <= '0';
+          else
+            pma_v := pma_v - 1;
+          end if;
+          digital_v := 0;
+          reset_done_s <= '0';
         else
-          pma_rst_done_s <= '1';
-          rst_done_s <= '1';
+          if pma_done_s /= '1' and pma_works_s = '1' then
+            pma_v := pma_v + 1;
+            if pma_v = 4 then
+              pma_done_s <= '1';
+              pma_v := pma_drop_delay_c;
+            end if;
+          end if;
+
+          if user_ready_s = '1' and digital_works_s = '1' then
+            if digital_v = 4 then
+              reset_done_s <= '1';
+            else
+              digital_v := digital_v + 1;
+            end if;
+          end if;
         end if;
 
-        if progdiv_rst_s = '1' then
-          progdiv_rst_done_s <= '0';
-        else
-          progdiv_rst_done_s <= '1';
+        if divider_reset_s = '1' then
+          divider_done_s <= '0';
+          divider_v := 0;
+        elsif divider_works_s = '1' then
+          if divider_v = 9 then
+            divider_done_s <= '1';
+          else
+            divider_v := divider_v + 1;
+          end if;
         end if;
       end if;
     end process;
 
     check: process
       constant ctxt : log_context := "gthe4 direction reset";
-      variable elapsed_v : natural;
+      variable elapsed_v, settle_v : natural;
+
+      -- Follows one run of the sequence up to its end.
+      procedure run(what : string) is
+      begin
+        elapsed_v := 0;
+        settle_v := 0;
+        while ready_s /= '1' loop
+          wait until rising_edge(clock_s);
+          elapsed_v := elapsed_v + 1;
+          assert elapsed_v < settle_delay_c + 64
+            report "gthe4 direction reset: " & what & " never completed"
+            severity failure;
+
+          assert_equal(ctxt, "divider and channel released together",
+                       divider_reset_s, gt_reset_s, FAILURE);
+
+          if gt_reset_s = '0' and user_ready_s = '0'
+            and pma_done_s = '1' and divider_done_s = '1' then
+            settle_v := settle_v + 1;
+          end if;
+
+          -- The channel takes the user clock as stable from there: it
+          -- has to have left the divider for a while.
+          if user_ready_s = '1' then
+            assert settle_v >= settle_delay_c
+              report "gthe4 direction reset: the user clock had no time to settle"
+              severity failure;
+          end if;
+        end loop;
+        assert_equal(ctxt, "the channel completed its reset", reset_done_s, '1', FAILURE);
+      end procedure;
+
+      -- Waits for the sequence to put the channel back in reset.
+      procedure wait_reset(limit : natural; what : string) is
+      begin
+        elapsed_v := 0;
+        while gt_reset_s /= '1' loop
+          wait until rising_edge(clock_s);
+          elapsed_v := elapsed_v + 1;
+          assert elapsed_v < limit
+            report "gthe4 direction reset: " & what
+            severity failure;
+          assert_equal(ctxt, "not done", ready_s, '0', FAILURE);
+        end loop;
+      end procedure;
     begin
       done_s(3) <= '0';
-      power_good_s <= '0';
+      request_s <= '0';
       pll_locked_s <= '0';
-      pll_reset_done_s <= '0';
+      pma_works_s <= '1';
+      divider_works_s <= '1';
+      digital_works_s <= '1';
 
       wait until reset_n_s = '1';
       wait until rising_edge(clock_s);
-
-      assert_equal(ctxt, "channel held in reset out of reset",
-                   gth_rst_s, '1', FAILURE);
-      assert_equal(ctxt, "divider held in reset out of reset",
-                   progdiv_rst_s, '1', FAILURE);
-      assert_equal(ctxt, "not ready out of reset", ready_s, '0', FAILURE);
 
       -- A channel released against an unlocked PLL comes up on
       -- whatever rate the PLL happens to be sweeping through.
       for i in 0 to 31 loop
         wait until rising_edge(clock_s);
         assert_equal(ctxt, "channel held while the pll is unlocked",
-                     gth_rst_s, '1', FAILURE);
+                     gt_reset_s, '1', FAILURE);
         assert_equal(ctxt, "divider held while the pll is unlocked",
-                     progdiv_rst_s, '1', FAILURE);
+                     divider_reset_s, '1', FAILURE);
+        assert_equal(ctxt, "user clock not announced",
+                     user_ready_s, '0', FAILURE);
+        assert_equal(ctxt, "not ready", ready_s, '0', FAILURE);
       end loop;
 
       pll_locked_s <= '1';
-      pll_reset_done_s <= '1';
+      run("the first bring-up");
+      log_info(ctxt, "brought the direction up in "
+               & integer'image(elapsed_v) & " cycles");
 
-      -- Power good gates the release just as it does on the CPLL.
-      for i in 0 to 15 loop
+      for i in 0 to 2 * timeout_delay_c loop
         wait until rising_edge(clock_s);
-        assert_equal(ctxt, "channel held without power good",
-                     gth_rst_s, '1', FAILURE);
-      end loop;
-      assert_equal(ctxt, "divider released once the pll is locked",
-                   progdiv_rst_s, '0', FAILURE);
-
-      power_good_s <= '1';
-
-      elapsed_v := 0;
-      while ready_s /= '1' loop
-        wait until rising_edge(clock_s);
-        elapsed_v := elapsed_v + 1;
-        assert elapsed_v < gt_pwr_delay_c + 32
-          report "gthe4 direction reset: power good never released the sequence"
-          severity failure;
+        assert_equal(ctxt, "left alone once ready", ready_s, '1', FAILURE);
       end loop;
 
-      assert_equal(ctxt, "channel released once ready",
-                   gth_rst_s, '0', FAILURE);
-      assert elapsed_v >= gt_pwr_delay_c
-        report "gthe4 direction reset: the settling delay was cut short"
-        severity failure;
-
-      log_info(ctxt, "brought the direction up "
-               & integer'image(elapsed_v) & " cycles after power good");
+      -- The flag of the analog part is slow to drop. A sequencer that
+      -- read the one of the run before would announce a clock that is
+      -- about to stop.
+      request_s <= '1';
+      wait until rising_edge(clock_s);
+      request_s <= '0';
+      wait until rising_edge(clock_s);
+      wait until rising_edge(clock_s);
+      assert_equal(ctxt, "channel reset on request", gt_reset_s, '1', FAILURE);
+      assert_equal(ctxt, "the analog part still shows the run before",
+                   pma_done_s, '1', FAILURE);
+      run("the bring-up after a request");
 
       -- A PLL that loses lock has taken the lane down with it, so the
       -- sequencer has to run again rather than keep reporting ready.
       pll_locked_s <= '0';
+      wait until rising_edge(clock_s);
+      wait until rising_edge(clock_s);
+      wait until rising_edge(clock_s);
+      assert_equal(ctxt, "channel reset after losing the lock",
+                   gt_reset_s, '1', FAILURE);
+      assert_equal(ctxt, "not ready after losing the lock",
+                   ready_s, '0', FAILURE);
+      pll_locked_s <= '1';
+      run("the bring-up after losing the lock");
 
-      elapsed_v := 0;
-      while ready_s /= '0' loop
-        wait until rising_edge(clock_s);
-        elapsed_v := elapsed_v + 1;
-        assert elapsed_v < 16
-          report "gthe4 direction reset: losing pll lock left the lane ready"
-          severity failure;
-      end loop;
+      log_info(ctxt, "ran again on request and on loss of pll lock");
 
-      assert_equal(ctxt, "channel reset again after losing lock",
-                   gth_rst_s, '1', FAILURE);
+      -- A step that stalls puts the channel back in reset, and the
+      -- sequence completes as soon as the channel answers.
+      pma_works_s <= '0';
+      request_s <= '1';
+      wait until rising_edge(clock_s);
+      request_s <= '0';
+      wait until gt_reset_s = '0';
+      wait_reset(timeout_delay_c + 8, "stuck on the analog part");
+      pma_works_s <= '1';
+      run("the bring-up after a stalled analog part");
 
-      log_info(ctxt, "re-armed the sequence on loss of pll lock");
+      divider_works_s <= '0';
+      request_s <= '1';
+      wait until rising_edge(clock_s);
+      request_s <= '0';
+      wait until gt_reset_s = '0';
+      wait_reset(timeout_delay_c + 8, "stuck on the divider");
+      divider_works_s <= '1';
+      run("the bring-up after a stalled divider");
+
+      digital_works_s <= '0';
+      request_s <= '1';
+      wait until rising_edge(clock_s);
+      request_s <= '0';
+      wait until user_ready_s = '1';
+      wait_reset(timeout_delay_c + 8, "stuck on the digital part");
+      digital_works_s <= '1';
+      run("the bring-up after a stalled digital part");
+
+      log_info(ctxt, "recovered from a stall in every step");
 
       done_s(3) <= '1';
       wait;
@@ -450,59 +600,62 @@ begin
 
   end block;
 
-  -- Stall watchdog -------------------------------------------------
+  -- Stalled bring-up -----------------------------------------------
 
   watchdog: block
 
     constant timeout_delay_c : natural := 32;
-    constant gt_pwr_delay_c : natural := 4;
 
-    signal pma_rst_done_s, rst_done_s : std_ulogic;
-    signal gth_rst_s, ready_s : std_ulogic;
+    signal gt_reset_s, user_ready_s, ready_s : std_ulogic;
 
   begin
 
-    -- Nothing ever answers this instance: power is never good, so the
-    -- sequence stalls in the middle and the watchdog is the only
-    -- thing that can move it.
+    -- Nothing ever answers this instance, and its divider inputs are
+    -- left alone, as for a direction without one.
     dut: nsl_transceiver.transceiver_utils.gthe4_reset_fsm
       generic map(
-        timeout_delay_c => timeout_delay_c,
-        gt_pwr_delay_c => gt_pwr_delay_c
+        settle_delay_c => 4,
+        timeout_delay_c => timeout_delay_c
         )
       port map(
         clock_i => clock_s,
         reset_n_i => reset_n_s,
-        power_good_i => '0',
+        request_i => '0',
         pll_locked_i => '1',
-        pll_reset_done_i => '1',
-        pma_rst_done_i => pma_rst_done_s,
-        rst_done_i => rst_done_s,
-        gth_rst_o => gth_rst_s,
-        progdiv_rst_o => open,
-        ready_o => ready_s
+        pma_reset_done_i => '0',
+        reset_done_i => '0',
+        gt_reset_o => gt_reset_s,
+        progdiv_reset_o => open,
+        user_ready_o => user_ready_s,
+        done_o => ready_s
         );
-
-    pma_rst_done_s <= '0';
-    rst_done_s <= '0';
 
     check: process
       constant ctxt : log_context := "gthe4 watchdog";
+      variable tries_v : natural;
+      variable last_v : std_ulogic;
     begin
       done_s(4) <= '0';
 
       wait until reset_n_s = '1';
 
-      -- The sequence has to keep restarting, and the channel has to
-      -- stay in reset throughout: a stalled bring-up that let go of
-      -- the channel would hand the fabric a lane running on nothing.
+      tries_v := 0;
+      last_v := '1';
       for i in 0 to 4 * timeout_delay_c loop
         wait until rising_edge(clock_s);
-        assert_equal(ctxt, "channel held while the sequence stalls",
-                     gth_rst_s, '1', FAILURE);
+        assert_equal(ctxt, "user clock never announced while the sequence stalls",
+                     user_ready_s, '0', FAILURE);
         assert_equal(ctxt, "never ready while the sequence stalls",
                      ready_s, '0', FAILURE);
+        if gt_reset_s = '1' and last_v = '0' then
+          tries_v := tries_v + 1;
+        end if;
+        last_v := gt_reset_s;
       end loop;
+
+      assert tries_v >= 3
+        report "gthe4 watchdog: the sequence does not start over"
+        severity failure;
 
       log_info(ctxt, "survived "
                & integer'image(4 * timeout_delay_c)

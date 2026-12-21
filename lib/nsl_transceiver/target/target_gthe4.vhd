@@ -1,7 +1,8 @@
 library ieee;
 use ieee.std_logic_1164.all;
 
--- Ultrascale+ transceiver backend body for nsl_transceiver.target. Names recognised:
+-- UltraScale+ GTH transceiver backend body for nsl_transceiver.target,
+-- for the parts that have GTH quads. Names recognised:
 --
 -- - "gtrefclk0", "gtrefclk1": External clock driven by IBUFDS_GTE3/4 for the Channel PLL
 -- - "gtnorthrefclk0", "gtnorthrefclk1": North-bound clock from the Quad below
@@ -11,7 +12,7 @@ use ieee.std_logic_1164.all;
 -- - "refclk0": the reference clock of the bulk IO backend, which these
 --   parts have as well
 --
--- See Ultrascale Architecture GTH Transceivers Guide for more information
+-- See UG576 for the clock routing of a quad.
 
 package body target is
 

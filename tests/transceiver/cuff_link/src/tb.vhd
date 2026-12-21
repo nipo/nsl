@@ -50,11 +50,14 @@ architecture arch of tb is
     comma_value => (0 => nsl_line_coding.ibm_8b10b.K28_7.data,
                     others => x"00"),
     comma_mask => (0 => x"ff", others => x"00"),
+    comma_k => "1000",
     comma_byte_count => 1,
     comma_negated => false,
     clock_correction_pattern => (others => x"00"),
+    clock_correction_k => "0000",
     clock_correction_byte_count => 0,
     idle_pattern => (others => x"00"),
+    idle_k => "0000",
     idle_byte_count => 0
     );
 
