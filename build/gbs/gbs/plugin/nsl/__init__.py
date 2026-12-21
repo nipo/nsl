@@ -4,6 +4,8 @@ Provides:
 - tree: NSL tree repository loader
 - cdc: CDC constraint generation dispatchers for Gowin and ISE
 - agilex5_hps: Agilex 5 HPS configuration file to HPS atom layer
+- dfx: units around DFX reconfigurable partitions (decoupler, control
+  registers, flat boundary), generated from the partition description
 - filter_vars: legacy variable aliases for the NSL Makefile tree
 
 The CDC dispatchers activate when a netlist is generated (gowin-netlist or ise-netlist).
@@ -43,7 +45,9 @@ class NslPlugin(BasePlugin):
         from pathlib import Path
         from .cdc import CdcGowinDispatcher
         from .cdc import CdcVivadoDispatcher
+        from .dfx.dispatcher import DfxGenerateDispatcher
         return [
+            DfxGenerateDispatcher(context),
             CdcGowinDispatcher(context),
             CdcVivadoDispatcher(context),
         ]
@@ -52,12 +56,15 @@ class NslPlugin(BasePlugin):
         """Return NSL backends"""
         from .cdc import CdcIseBackend
         from .agilex5_hps import HpsGenerateBackend
-        return [CdcIseBackend(), HpsGenerateBackend()]
+        from .dfx import DfxGenerateBackend
+        return [CdcIseBackend(), HpsGenerateBackend(), DfxGenerateBackend()]
 
     def enumerate_repository_parsers(self):
         """Return NSL tree repository parser class"""
         from .repository import NSLTreeLoader
-        return {"nsl-tree": NSLTreeLoader}
+        from .dfx.repository import DfxPartitionLoader
+        return {"nsl-tree": NSLTreeLoader,
+                DfxPartitionLoader.LOADER_NAME: DfxPartitionLoader}
 
     def transform_filter_vars(self, filter_vars: dict[str, Any]) -> dict[str, Any]:
         """Synthesize legacy NSL Makefile variables from the canonical set.
