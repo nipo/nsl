@@ -1,0 +1,25 @@
+name: jtag_apb_transactor
+
+root:
+  name: top
+  deps:
+    - nsl_jtag.apb_transactor
+    - nsl_jtag.jtag
+    - nsl_amba.apb
+    - nsl_simulation.jtag
+    - nsl_simulation.driver
+    - nsl_simulation.logging
+    - nsl_simulation.assertions
+  sources:
+    - file_type: vhdl
+      files:
+        - tb.vhd
+
+output:
+  - name: simulation
+    topcell: tb
+    simulation:
+      success_regex: "Terminating with error level: 0"
+    outputs:
+      - type: simulation-log
+        path: simulation.log
