@@ -6,18 +6,22 @@ read here::
 
     region: [SLICE_X38Y60:SLICE_X47Y119]
     interface:
-      library: accel                # library of the generated units, and of the modules
+      library: accel                # library of the generated units and of the modules (default work)
       entity: accelerator           # what the static design instantiates
       name: accelerator             # prefix of the other generated units (default: entity)
-      module: accel_core            # entity every module implements
+      module: accel_core            # entity every module implements (default <name>_module)
       control: bus                  # bus (default), signal or none
       ports:
-        in:   {type: axi4-stream, direction: in, bytes: 3, last: true}
-        out:  {type: axi4-stream, direction: out, bytes: 3, last: true}
-        irq:  {type: std_ulogic, direction: out}
-        mode: {type: std_ulogic_vector, direction: in, width: 4}
+        in:   {axi4-stream: in, bytes: 3, last: true}
+        out:  {axi4-stream: out, bytes: 3, last: true}
+        irq:  out                   # std_ulogic
+        mode: in 4                  # std_ulogic_vector(3 downto 0)
 
-Directions are seen from the module.
+Directions are seen from the module. The long form of a port,
+``{type: std_ulogic_vector, direction: in, width: 4}``, works too.
+
+Library work, the default, is that of the root partitions of a project:
+modules may then be sources of the project rather than of a library.
 
 The generated units go in the library of the modules: the module
 wrapper instantiates the module through a component, which binds to the
@@ -154,14 +158,37 @@ class Port:
 
     KINDS = ("axi4-stream", "std_ulogic", "std_ulogic_vector")
 
+    _SHORT = re.compile(r"(in|out)(?:\s+([0-9]+))?")
+
+    @classmethod
+    def _expand(cls, where: str, data: Any) -> Any:
+        """Long form of the short ones: `in`, `out 32`, `{axi4-stream: in, ...}`"""
+        if isinstance(data, str):
+            match = cls._SHORT.fullmatch(data.strip())
+            if match is None:
+                raise InterfaceError(f"{where}: expected 'in', 'out', or a direction "
+                                     f"and a width, such as 'in 32'")
+            if match.group(2) is None:
+                return {"type": "std_ulogic", "direction": match.group(1)}
+            return {"type": "std_ulogic_vector", "direction": match.group(1),
+                    "width": int(match.group(2))}
+        if isinstance(data, dict) and "axi4-stream" in data:
+            if "type" in data or "direction" in data:
+                raise InterfaceError(f"{where}: 'axi4-stream' gives the direction, "
+                                     f"without 'type' nor 'direction'")
+            data = dict(data)
+            return {"type": "axi4-stream", "direction": data.pop("axi4-stream"), **data}
+        return data
+
     @classmethod
     def parse(cls, name: Any, data: Any) -> "Port":
         where = f"port {name!r}"
         _name(where, name)
         if name in _RESERVED:
             raise InterfaceError(f"{where}: name reserved for the generated units")
+        data = cls._expand(where, data)
         if not isinstance(data, dict):
-            raise InterfaceError(f"{where}: must be a mapping")
+            raise InterfaceError(f"{where}: must be a mapping, or a direction")
         kind = data.get("type")
         if kind not in cls.KINDS:
             raise InterfaceError(f"{where}: 'type' must be one of {', '.join(cls.KINDS)}")
@@ -233,14 +260,23 @@ class Interface:
         unknown = set(data) - cls.KEYS
         if unknown:
             raise InterfaceError(f"unknown keys: {', '.join(sorted(map(str, unknown)))}")
-        for key in ("library", "entity", "ports"):
+        for key in ("entity", "ports"):
             if key not in data:
                 raise InterfaceError(f"missing '{key}'")
-        library = _name("library", data["library"])
         qualified = data["entity"]
         match = _QUALIFIED.fullmatch(qualified) if isinstance(qualified, str) else None
         if match is None:
             _name("entity", qualified)
+        if match.group(1) and "library" not in data:
+            # Its units see the others by the name of their library: in
+            # another library, work would be that one
+            raise InterfaceError(f"missing 'library': entity {qualified} is in another "
+                                 f"library, the other units and the modules need one "
+                                 f"they can name")
+        library = _name("library", data.get("library", "work"))
+        if match.group(1) and library == "work":
+            raise InterfaceError(f"'library' may not be work: entity {qualified} is in "
+                                 f"another library, where work names that one")
         entity_library, entity = match.group(1) or library, match.group(2)
         name = _name("name", data.get("name", entity))
         module = _name("module", data.get("module", f"{name}_module"))

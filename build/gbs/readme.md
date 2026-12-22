@@ -43,16 +43,24 @@ partition. gbs reads its `region`, the plugin its `interface`:
 region:
   - SLICE_X38Y60:SLICE_X47Y119
 interface:
-  library: accel          # library of the generated units, that of the modules
   entity: accel_rp        # what the static design instantiates
+  library: accel          # library of the generated units and of the modules (default work)
   module: accel_module    # entity every module implements (default <name>_module)
   control: bus            # where the control registers go: bus (default), signal, none
   ports:                  # directions seen from the module
-    in:   {type: axi4-stream, direction: in, bytes: 3, last: true}
-    out:  {type: axi4-stream, direction: out, bytes: 3, last: true}
-    irq:  {type: std_ulogic, direction: out}
-    mode: {type: std_ulogic_vector, direction: in, width: 4}
+    in:   {axi4-stream: in, bytes: 3, last: true}
+    out:  {axi4-stream: out, bytes: 3, last: true}
+    irq:  out             # std_ulogic
+    mode: in 4            # std_ulogic_vector(3 downto 0)
 ```
+
+The long form of a port, `{type: std_ulogic_vector, direction: in, width: 4}`,
+works too.
+
+With library `work`, the default, the units go where the sources of the
+root partitions of a project go: modules can be sources of the project
+(its `root`, see `reference` in the gbs documentation) rather than a
+library.
 
 Stream options are those of `nsl_amba.axi4_stream.config()`: `bytes`,
 `last`, `keep`, `strobe`, `ready` (default true), `user`, `id`, `dest`.
@@ -65,7 +73,8 @@ More keys:
 - `entity` may be `lib.name`: the entity is then generated into library
   `lib`, the others into `library`. This puts the partition in place of an
   entity of another library, such as a unit of a CPU core, whose ports the
-  description then repeats.
+  description then repeats. `library` is then needed, and may not be `work`:
+  in `lib`, `work` would name `lib`.
 
 Declare it as a repository, in the platform project and in module projects:
 
