@@ -98,7 +98,8 @@ begin
     swclk_rising := false;
 
     case r.state is
-      when ST_RESET | ST_CMD_GET | ST_RSP_PUT =>
+      -- No state may let SWCLK toggle unless it handles its edges.
+      when ST_RESET | ST_CMD_GET | ST_CMD_ROUTE | ST_RSP_PUT =>
         null;
 
       when others =>
