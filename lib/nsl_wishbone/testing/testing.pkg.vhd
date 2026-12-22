@@ -215,6 +215,9 @@ package body testing is
         term := wbc_term(config, ack);
         if term /= WB_TERM_NONE then
           xops(ack_index).term := term;
+          if term = WB_TERM_ACK and not xops(ack_index).we then
+            xops(ack_index).data(wb_data_width(config)-1 downto 0) := wbc_data(config, ack);
+          end if;
           ack_index := ack_index + 1;
         end if;
       end if;
