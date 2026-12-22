@@ -29,6 +29,9 @@ projects:
   - name: amba_address
     path: amba/address
     tags: [ghdl, yavs, simulation]
+  - name: amba_apb_cdc
+    path: amba/apb_cdc
+    tags: [ghdl, yavs, simulation]
   - name: amba_apb_dispatch
     path: amba/apb_dispatch
     tags: [ghdl, yavs, simulation]

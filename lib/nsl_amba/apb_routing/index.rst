@@ -42,3 +42,11 @@ slave):
        out_i(0) => slave0_s.s,
        out_i(1) => slave1_s.s
        );
+
+Clock domain crossing
+=====================
+
+:vhdl:component:`apb_cdc <nsl_amba.apb_routing.apb_cdc>` carries APB
+transfers to another clock domain, one at a time, holding the master
+with wait states. For slaves sharing a clock, put it before their
+dispatch: one crossing serves them all.
