@@ -44,8 +44,9 @@ region:
   - SLICE_X38Y60:SLICE_X47Y119
 interface:
   library: accel          # library of the generated units, that of the modules
-  entity: accel_rp        # black box, flat ports
-  module: accel_module    # entity every module implements (default <entity>_module)
+  entity: accel_rp        # what the static design instantiates
+  module: accel_module    # entity every module implements (default <name>_module)
+  control: bus            # where the control registers go: bus (default), signal, none
   ports:                  # directions seen from the module
     in:   {type: axi4-stream, direction: in, bytes: 3, last: true}
     out:  {type: axi4-stream, direction: out, bytes: 3, last: true}
@@ -56,6 +57,16 @@ interface:
 Stream options are those of `nsl_amba.axi4_stream.config()`: `bytes`,
 `last`, `keep`, `strobe`, `ready` (default true), `user`, `id`, `dest`.
 
+More keys:
+
+- `name`: prefix of the other generated units, default the entity name.
+- `clock`, `reset`: names of the clock and active-low reset ports of the
+  entity and the module, default `clock_i` and `reset_n_i`.
+- `entity` may be `lib.name`: the entity is then generated into library
+  `lib`, the others into `library`. This puts the partition in place of an
+  entity of another library, such as a unit of a CPU core, whose ports the
+  description then repeats.
+
 Declare it as a repository, in the platform project and in module projects:
 
 ```yaml
@@ -64,36 +75,46 @@ repositories:
     loader: nsl-dfx-partition
 ```
 
-It adds three partitions to the library of the interface, each named after
-the unit it has:
+It adds four partitions, each named after the unit it has:
 
+- `accel.accel_rp`: entity `accel_rp`, which the static design
+  instantiates. Ports: the clock, the reset, those of `control` (below),
+  then those of the module. It holds the reconfigurable cell, instance
+  `rm`, and around it, unless `control` is `none`, the decoupler. Being the
+  only black box of the static design, the partition needs no `instance`
+  in the platform; if given, it is `<instance of accel_rp>/rm`.
+- `accel.accel_rp_rm`: entity `accel_rp_rm`, the reconfigurable cell and
+  top of module builds: flat ports to records, around the module.
+- `accel.accel_rp_control`: entity `accel_rp_control`, the control
+  registers. Ports `clock_i`, `reset_n_i`, `ctrl_i`/`ctrl_o` (AXI4-Lite,
+  generic `ctrl_config_c`), `decouple_o`, `decoupled_i`.
 - `accel.accel_rp_pkg`: package `accel_rp_pkg`, with the stream
-  configurations (`<port>_config_c`), the component of the module and that
-  of the black box.
-- `accel.accel_rp_shell`: entity `accel_rp_shell`, for the static design.
-  Ports `clock_i`, `reset_n_i`, `ctrl_i`/`ctrl_o` (AXI4-Lite, generic
-  `ctrl_config_c`), `decoupled_o`, then those of the module. It holds the
-  decoupler and the partition, instance `rp`: the DFX `instance` of the
-  partition is `<shell instance>/rp`.
-- `accel.accel_rp`: entity `accel_rp`, the top of module builds: flat ports
-  to records, around the module.
+  configurations (`<port>_config_c`) and the components of the others.
 
-The module entity has ports `clock_i`, `reset_n_i`, and for each port of the
-interface:
+`control` selects where the control registers are:
+
+| `control` | Ports of the entity | Use |
+|-----------|---------------------|-----|
+| `bus` | `ctrl_i`/`ctrl_o` (AXI4-Lite), `decoupled_o` | The entity has the registers; connect the bus. |
+| `signal` | `decouple_i`, `decoupled_o` | Instantiate `accel_rp_control` elsewhere, or drive decoupling from other logic. |
+| `none` | none | No decoupler: instantiate `accel_rp_control` and make the partition safe to reconfigure by other means, such as software that stops using it. |
+
+The module entity has the clock and reset ports (`clock_i`, `reset_n_i` by
+default), and for each port of the interface:
 
 - `axi4-stream`, in: `<name>_i : master_t`, `<name>_o : slave_t`; out:
   `<name>_o : master_t`, `<name>_i : slave_t`
 - `std_ulogic` and `std_ulogic_vector(width-1 downto 0)`: `<name>_i` or
   `<name>_o`
 
-Generics need defaults, none are set. The module is held in reset while
-decoupled.
+Generics need defaults, none are set. With a decoupler, the module is held
+in reset while decoupled.
 
-Control registers of the shell, 32 bits:
+Control registers, 32 bits:
 
 | Offset | Content |
 |--------|---------|
-| 0x0 | bit 0: write 1 to decouple, 0 to couple. Reads 1 until the module is out of reset and coupled again (Linux `xlnx,pr-decoupler`). |
+| 0x0 | bit 0: write 1 to decouple (`decouple_o`), 0 to couple. Reads `decoupled_i`: with the generated decoupler, 1 until the module is out of reset and coupled again (Linux `xlnx,pr-decoupler`). |
 | 0x4 | Platform ID: USR_ACCESS of the running bitstream, which gbs sets to the USERID of the platform. A partial bitstream fits if its header has the same `UserID`. |
 
 While decoupled, streams are cut by `nsl_amba.decoupler.axi4_stream_decoupler`,
