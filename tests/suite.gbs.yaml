@@ -901,6 +901,9 @@ projects:
   - name: terminal_labels
     path: terminal_labels
     tags: [ghdl, yavs, simulation]
+  - name: swd_apb_transactor
+    path: swd_apb_transactor
+    tags: [ghdl, yavs, simulation]
   - name: swd_cbor_full_test
     path: swd_cbor/full_test
     tags: [ghdl, yavs, simulation]

@@ -1,0 +1,29 @@
+name: swd_apb_transactor
+
+root:
+  name: top
+  deps:
+    - nsl_coresight.apb_transactor
+    - nsl_coresight.swd
+    - nsl_coresight.dp
+    - nsl_coresight.dapbus
+    - nsl_coresight.ap
+    - nsl_amba.apb
+    - nsl_amba.axi4_mm
+    - nsl_amba.ram
+    - nsl_simulation.driver
+    - nsl_simulation.logging
+    - nsl_simulation.assertions
+  sources:
+    - file_type: vhdl
+      files:
+        - tb.vhd
+
+output:
+  - name: simulation
+    topcell: tb
+    simulation:
+      success_regex: "Terminating with error level: 0"
+    outputs:
+      - type: simulation-log
+        path: simulation.log
