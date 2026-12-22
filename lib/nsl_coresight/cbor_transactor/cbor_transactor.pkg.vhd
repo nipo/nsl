@@ -34,8 +34,9 @@ package cbor_transactor is
   --          / #6.7(swd-rw-args) ; AP reg3
 
   -- swd-rw-args    = swd-read-count / swd-write-data
-  -- swd-read-count = uint  ; Number of 32-bit words to read
-  -- swd-write-data = bstr  ; 32-bit words to write, little endian. bstr length must be multiple of 4 
+  -- swd-read-count = 1..16383  ; Number of 32-bit words to read
+  -- swd-write-data = bstr  ; 32-bit words to write, little endian. bstr length must be multiple of 4,
+  --                        ; not 0, at most 65532
 
 
   -- The responses are encoded in an array:
@@ -45,9 +46,13 @@ package cbor_transactor is
   
   -- swd-write-response = [offset , swd-status ] 
   -- swd-read-response = [bstr , offset, swd-status]
+  -- The bstr of a read is a single definite-length string of all the words asked for, most significant byte
+  -- first (unlike words to write). Words read as zero from the failure on.
   
   -- offset = uint ; word index where the failure is, starting at 0. If there are not failures, it will contain the number of read or written words
   -- swd-status = 0..15 ; b0 to b2 is the swd ack response. b3 indicates parity failure.
+
+  -- No target acknowledges writes to DP reg3 (TARGETSEL): their acknowledge is ignored, and their status is 1.
 
   -- If there is an error, the command stream will stop being executed from the point where the error happens. The response stream will not have responses for all the commands in the command stream that expect a response (write and read).
   

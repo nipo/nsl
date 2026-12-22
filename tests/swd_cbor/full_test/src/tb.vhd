@@ -7,11 +7,13 @@ end tb;
 
 library nsl_coresight, nsl_amba, nsl_simulation, nsl_data, nsl_event;
 
+use nsl_data.bytestream.all;
+
 architecture arch of tb is
   constant clock_period : time := 10 ns;
   constant cfg_c: nsl_amba.axi4_stream.config_t
     := nsl_amba.axi4_stream.config(1, last => true);
-  constant tick_divisor: unsigned(7 downto 0) := (others => '1');
+  constant tick_divisor: unsigned(7 downto 0) := x"0f";
 
   signal s_clk, s_resetn : std_ulogic;
   
@@ -22,6 +24,17 @@ architecture arch of tb is
   signal s_master_swd : nsl_coresight.swd.swd_master_bus;
   signal s_slave_swd  : nsl_coresight.swd.swd_slave_bus;
 
+  signal s_swdio      : std_logic;
+  -- Disconnects the target: nothing acknowledges.
+  signal s_connected  : boolean := true;
+  -- Inverts what the master reads.
+  signal s_corrupt    : std_ulogic := '0';
+  -- Inverts a data bit the master reads.
+  signal s_corrupt_data : boolean := false;
+  signal s_released_count : natural := 0;
+  signal s_driven       : std_ulogic_vector(63 downto 0) := (others => '0');
+  signal s_driven_count : natural := 0;
+
   signal s_done          : std_ulogic_vector(0 to 0);
 
   signal tick_i_hz_s : natural := 1;
@@ -31,8 +44,29 @@ architecture arch of tb is
   
 begin
   
-  s_slave_swd.i <= nsl_coresight.swd.to_slave(s_master_swd.o);
-  s_master_swd.i <= nsl_coresight.swd.to_master(s_slave_swd.o);
+  -- SWDIO is a shared line with a pull-up.
+  s_swdio <= 'H';
+  s_swdio <= s_master_swd.o.dio.v when s_master_swd.o.dio.output = '1' else 'Z';
+  s_swdio <= s_slave_swd.o.dio.v
+             when s_slave_swd.o.dio.output = '1' and s_connected else 'Z';
+  -- Bit 10 released by the master is in the data of a read.
+  s_master_swd.i.dio <= not to_x01(s_swdio)
+                        when s_corrupt = '1' or (s_corrupt_data and s_released_count = 10)
+                        else to_x01(s_swdio);
+  s_slave_swd.i.dio <= to_x01(s_swdio) when s_connected else '1';
+  s_slave_swd.i.clk <= s_master_swd.o.clk;
+
+  -- Bits the master drives, the last one received last.
+  wire_monitor: process(s_master_swd.o.clk) is
+  begin
+    if rising_edge(s_master_swd.o.clk) and s_master_swd.o.dio.output = '1' then
+      s_driven <= s_driven(s_driven'left-1 downto 0) & s_master_swd.o.dio.v;
+      s_driven_count <= s_driven_count + 1;
+      s_released_count <= 0;
+    elsif rising_edge(s_master_swd.o.clk) then
+      s_released_count <= s_released_count + 1;
+    end if;
+  end process;
   
   target: block is
     constant clock_period_c : time := 20 ns;
@@ -201,6 +235,53 @@ begin
     variable check_status : boolean := false;
     variable pass_count, fail_count : integer := 0;
     variable rx_frm : nsl_amba.axi4_stream.frame_t;  -- For receiving/discarding responses
+    variable driven_before : natural;
+
+    procedure check(what : string;
+                    cmd : nsl_data.bytestream.byte_string;
+                    rsp : nsl_data.bytestream.byte_string) is
+    begin
+      nsl_amba.axi4_stream.frame_queue_check_io(root_master => cmd_q,
+                                                root_slave  => rsp_q,
+                                                data1       => cmd,
+                                                data2       => rsp,
+                                                check_status => check_status,
+                                                dt          => clock_period,
+                                                timeout     => clock_period*5000000,
+                                                sev         => warning);
+      nsl_simulation.logging.log_test_result(what, check_status, pass_count, fail_count);
+      wait for 50 ns;
+    end procedure;
+
+    procedure check(what : string; ok : boolean) is
+    begin
+      check_status := ok;
+      nsl_simulation.logging.log_test_result(what, check_status, pass_count, fail_count);
+    end procedure;
+
+    -- count words, each its index, little endian
+    function words(count : natural) return nsl_data.bytestream.byte_string is
+      variable ret : nsl_data.bytestream.byte_string(0 to 4*count-1) := (others => x"00");
+    begin
+      for i in 0 to count-1
+      loop
+        ret(4*i) := std_ulogic_vector(to_unsigned(i mod 256, 8));
+        ret(4*i+1) := std_ulogic_vector(to_unsigned(i / 256, 8));
+      end loop;
+      return ret;
+    end function;
+
+    -- The same as read, most significant byte first
+    function words_be(count : natural) return nsl_data.bytestream.byte_string is
+      variable ret : nsl_data.bytestream.byte_string(0 to 4*count-1) := (others => x"00");
+    begin
+      for i in 0 to count-1
+      loop
+        ret(4*i+3) := std_ulogic_vector(to_unsigned(i mod 256, 8));
+        ret(4*i+2) := std_ulogic_vector(to_unsigned(i / 256, 8));
+      end loop;
+      return ret;
+    end function;
   begin
     -- Let FSM reach IDLE
     wait for 50 ns;
@@ -256,12 +337,12 @@ begin
     
     -- Test 3: Read DP IDR (reg0, 1 word)
     -- Command: [#6.0(1)] = 81 c0 01
-    -- Response: [array(3): [indef_bstr[bstr(4 bytes IDR)], read_words=1, status=1(OK)]]
+    -- Response: [array(3): [bstr(IDR), read_words=1, status=1(OK)]]
     -- DP IDR = 0x04567e11
     nsl_amba.axi4_stream.frame_queue_check_io(root_master => cmd_q,
                                               root_slave  => rsp_q,
                                               data1       => nsl_data.bytestream.from_suv(x"81c001"),
-                                              data2       => nsl_data.bytestream.from_suv(x"9f835f4404567e11ff180101ff"),
+                                              data2       => nsl_data.bytestream.from_suv(x"9f83580404567e11180101ff"),
                                               check_status => check_status,
                                               dt          => clock_period,
                                               timeout     => clock_period*2000000,
@@ -279,7 +360,7 @@ begin
     -- 08 = run(8)
     -- c2 44 f0 00 00 00 = DP reg2 write (SELECT = 0x000000F0 - AP0 bank F)
     -- 08 = run(8)
-    -- Responses: write response x2 = 82 18 01 01, 82 18 01 01 (written_words=1, status=OK)
+    -- Responses: write response x2 = 82 18 01 01 each (written_words=1, status=OK)
     nsl_amba.axi4_stream.frame_queue_check_io(root_master => cmd_q,
                                               root_slave  => rsp_q,
                                               data1       => nsl_data.bytestream.from_suv(x"86c8010ac1440000005008c244f000000008"),
@@ -311,12 +392,12 @@ begin
     
     -- Test 6: Read DP CTRL/STAT (reg1) - verify debug power enabled
     -- Command: [#6.1(1)] = 81 c1 01
-    -- Response: [array(3): [indef_bstr[bstr(4 bytes)], read_words=1, status=1(OK)]]
+    -- Response: [array(3): [bstr(4 bytes), read_words=1, status=1(OK)]]
     -- Note: Returns 0xF0000000 (ctrl bits with ack bits set) as 00 00 00 f0 (LE)
     nsl_amba.axi4_stream.frame_queue_check_io(root_master => cmd_q,
                                               root_slave  => rsp_q,
                                               data1       => nsl_data.bytestream.from_suv(x"81c101"),
-                                              data2       => nsl_data.bytestream.from_suv(x"9f835f44f0000000ff180101ff"),
+                                              data2       => nsl_data.bytestream.from_suv(x"9f835804f0000000180101ff"),
                                               check_status => check_status,
                                               dt          => clock_period,
                                               timeout     => clock_period*5000000,
@@ -327,12 +408,12 @@ begin
     
     -- Test 7: Read DP RDBUFF (reg3) - returns last AP read result (AP IDR)
     -- Command: [#6.3(1)] = 81 c3 01
-    -- Response: [array(3): [indef_bstr[bstr(4 bytes)], read_words=1, status=1(OK)]]
+    -- Response: [array(3): [bstr(4 bytes), read_words=1, status=1(OK)]]
     -- AP IDR = 0x01234e11 returned as: 01 23 4e 11
     nsl_amba.axi4_stream.frame_queue_check_io(root_master => cmd_q,
                                               root_slave  => rsp_q,
                                               data1       => nsl_data.bytestream.from_suv(x"81c301"),
-                                              data2       => nsl_data.bytestream.from_suv(x"9f835f4401234e11ff180101ff"),
+                                              data2       => nsl_data.bytestream.from_suv(x"9f83580401234e11180101ff"),
                                               check_status => check_status,
                                               dt          => clock_period,
                                               timeout     => clock_period*5000000,
@@ -465,18 +546,96 @@ begin
     
     -- Test 16: Multi-word read (8 bytes = 2 words)
     -- Command: [turnaround(1), run(8), #6.1(2)] = read DP reg1 (CTRL/STAT) 2 words
-    -- Response: array(3)[indef_bstr[bstr(4)+data1, bstr(4)+data2], break, word_count=2, status=OK]
+    -- Response: array(3)[bstr(data1 data2), word_count=2, status=OK]
     -- SWD stub returns f0 00 00 00 for CTRL/STAT
     nsl_amba.axi4_stream.frame_queue_check_io(root_master => cmd_q,
                                               root_slave  => rsp_q,
                                               data1       => nsl_data.bytestream.from_suv(x"83c80108c102"),
-                                              data2       => nsl_data.bytestream.from_suv(x"9f835f44f000000044f0000000ff180201ff"),
+                                              data2       => nsl_data.bytestream.from_suv(x"9f835808f0000000f0000000180201ff"),
                                               check_status => check_status,
                                               dt          => clock_period,
                                               timeout     => clock_period*5000000,
                                               sev         => warning);
     nsl_simulation.logging.log_test_result("Multi-word read (2 words)", check_status, pass_count, fail_count);
         
+    wait for 50 ns;
+
+    -- The line reset, JTAG to SWD, line reset and idle clocks are one
+    -- string of 42 bytes.
+    driven_before := s_driven_count;
+    check("Bitbang of 42 bytes",
+          from_hex("81c9582a" & "ffffffffffffff" & "9ee7" & "ffffffffffffff"
+                   & "ffffffffffffffffffffffffffffffff" & "ffffffffffffffff" & "0000"),
+          from_hex("9fff"));
+    check("All bits sent", s_driven_count - driven_before = 42 * 8);
+    check("DP answers after the sequence", from_hex("82c801c001"),
+          from_hex("9f83580404567e11180101ff"));
+
+    -- Nothing acknowledges TARGETSEL: it succeeds, and its data is sent.
+    s_connected <= false;
+    check("TARGETSEL without acknowledge", from_hex("81c34427090400"),
+          from_hex("9f82180101ff"));
+    -- Data LSB first, its parity, an idle clock.
+    check("TARGETSEL data sent",
+          s_driven(33 downto 0) = "11100100100100000010000000000000" & "1" & "0");
+
+    -- An access without acknowledge ends the frame, whatever follows it.
+    check("Read without acknowledge", from_hex("83c002c0010a"),
+          from_hex("9f8358080000000000000000180007ff"));
+    check("Write without acknowledge, followed by a write",
+          from_hex("83c14400000050c144000000500a"), from_hex("9f82180007ff"));
+    check("Write of 2 words without acknowledge, followed by a string",
+          from_hex("83c1480000005000000050c94301020308"), from_hex("9f82180007ff"));
+    s_connected <= true;
+
+    check("DP answers after failures", from_hex("83c947ffffffffffffff08c001"),
+          from_hex("9f83580404567e11180101ff"));
+
+    -- Words read zero from a parity error on, and the target takes the
+    -- next request.
+    s_corrupt_data <= true;
+    check("Read of 2 words with a parity error", from_hex("81c002"),
+          from_hex("9f8358080000000000000000180009ff"));
+    s_corrupt_data <= false;
+    check("DP answers after a parity error", from_hex("81c001"),
+          from_hex("9f83580404567e11180101ff"));
+
+    -- Acknowledge inverted: it is reported, the target is left sending
+    -- its data.
+    s_corrupt <= '1';
+    check("Read with a bad acknowledge", from_hex("81c001"),
+          from_hex("9f83580400000000180006ff"));
+    s_corrupt <= '0';
+    check("Line reset", from_hex("83c947ffffffffffffff08c001"),
+          from_hex("9f83580404567e11180101ff"));
+
+    -- Memory, with single commands of 256 words. CSW: words, increment.
+    check("Memory access setup", from_hex("83c24400000000c44452000023c54400000000"),
+          from_hex("9f821801018218010182180101ff"));
+    check("Write of 256 words", from_hex("81c7590400") & words(256),
+          from_hex("9f8219010001ff"));
+    check("TAR", from_hex("8208c544fc030000"), from_hex("9f82180101ff"));
+    nsl_amba.axi4_stream.frame_queue_put(root => cmd_q, data => from_hex("81c701"));
+    nsl_amba.axi4_stream.frame_queue_get(root => rsp_q, frm => rx_frm, dt => clock_period,
+                                         timeout => clock_period*5000000, sev => warning);
+    check("Last word written", from_hex("8208c301"), from_hex("9f835804000000ff180101ff"));
+    check("TAR", from_hex("8208c54400000000"), from_hex("9f82180101ff"));
+    nsl_amba.axi4_stream.frame_queue_put(root => cmd_q, data => from_hex("81c701"));
+    nsl_amba.axi4_stream.frame_queue_get(root => rsp_q, frm => rx_frm, dt => clock_period,
+                                         timeout => clock_period*5000000, sev => warning);
+    check("TAR", from_hex("8208c54400000000"), from_hex("9f82180101ff"));
+    nsl_amba.axi4_stream.frame_queue_put(root => cmd_q, data => from_hex("81c701"));
+    nsl_amba.axi4_stream.frame_queue_get(root => rsp_q, frm => rx_frm, dt => clock_period,
+                                         timeout => clock_period*5000000, sev => warning);
+    check("Read of 80 words", from_hex("81c71850"),
+          from_hex("9f83590140") & words_be(80) & from_hex("185001ff"));
+    check("TAR", from_hex("8208c54400000000"), from_hex("9f82180101ff"));
+    nsl_amba.axi4_stream.frame_queue_put(root => cmd_q, data => from_hex("81c701"));
+    nsl_amba.axi4_stream.frame_queue_get(root => rsp_q, frm => rx_frm, dt => clock_period,
+                                         timeout => clock_period*5000000, sev => warning);
+    check("Read of 40 words", from_hex("81c71828"),
+          from_hex("9f8358a0") & words_be(40) & from_hex("182801ff"));
+
     wait for 1 ms;
 
     nsl_simulation.logging.log_test_suite_summary("SWD CBOR TRANSACTOR TESTS", pass_count, fail_count);

@@ -32,6 +32,12 @@ architecture rtl of axi4stream_cbor_dp_transactor is
   constant cbr_hdr_max_size_c : natural := 5;
   constant buffer_cfg_c       : nsl_amba.axi4_stream.buffer_config_t := nsl_amba.axi4_stream.buffer_config(stream_config_c, cbr_hdr_max_size_c);
 
+  -- Bounds the bytes of a string, the words of an access and the cycles
+  -- of a run.
+  constant count_max_c        : natural := 65535;
+  -- DP register nothing acknowledges writes to.
+  constant dp_targetsel_c     : natural := 3;
+
   constant err_ok_c     : std_ulogic_vector(2 downto 0) := "001"; 
   constant err_wait_c   : std_ulogic_vector(2 downto 0) := "010"; 
   constant err_fault_c  : std_ulogic_vector(2 downto 0) := "100"; 
@@ -64,8 +70,8 @@ architecture rtl of axi4stream_cbor_dp_transactor is
     ST_RSP_WRITE_STATUS_PREP, -- Build Write response: array of 2 elements
     ST_RSP_WRITE_STATUS_PUT,  -- Send Write response
 
-    ST_RSP_READ_STATUS_PREP,  -- Complete read response: close indefinite len
-                              -- bstr and add status and word offset
+    ST_RSP_READ_STATUS_PREP,  -- Complete read response: word offset and
+                              -- status
     ST_RSP_READ_STATUS_PUT,   -- Send read response closer
     
     ST_DATA_SHIFT_IN,         -- Read data
@@ -83,24 +89,18 @@ architecture rtl of axi4stream_cbor_dp_transactor is
                               -- (LSB first)
     
     ST_RSP_READ_HDR_PREP,     -- Read response header: 3-element array header
-                              -- and indefinite length bstr header
+                              -- and header of the bstr of all words
     ST_RSP_READ_HDR_PUT,      -- Send read response header
     
     ST_RSP_ARRAY_HDR_PREP,    -- Indefinite-length array header, for the
                               -- response to the complete command stream.
     ST_RSP_ARRAY_HDR_PUT,     -- Send header
 
-    ST_RSP_BSTR_HDR_PREP,     -- Definite-length bstr header. Size: 4 bytes,
-                              -- a 32 bit word. This bstr will contain the read data
-    ST_RSP_BSTR_HDR_PUT,      -- Send bstr header
-
-    ST_RSP_BSTR_BREAK_PREP,   -- Break code for indefinite length bstr.
-    ST_RSP_BSTR_BREAK_PUT,    -- Put break code
-
     ST_RSP_BREAK_PREP,        -- Break code for indefinite length array.
     ST_RSP_BREAK_PUT,         -- Put break code
 
-    ST_CMD_CANCELLED,         -- If a command is cancelled, flush input data,
+    ST_CMD_CANCELLED,         -- If a command is cancelled, flush its
+                              -- r.word_count words (bytes for bitbang)
 
     ST_ERROR_DRAIN
     );
@@ -125,9 +125,11 @@ architecture rtl of axi4stream_cbor_dp_transactor is
     ack           : std_ulogic_vector(2 downto 0);
     turnaround    : natural range 0 to 3;
     wait_cycles   : natural range 0 to 128;
-    cycle_count   : natural range 0 to 256;
-    word_count    : natural range 0 to 31;
-    word_total    : natural range 0 to 31;
+    cycle_count   : natural range 0 to count_max_c;
+    -- Left to transfer
+    word_count    : natural range 0 to count_max_c;
+    -- Transferred successfully
+    word_done     : natural range 0 to count_max_c;
 
     op            : std_ulogic_vector(7 downto 0);
     run_val       : std_ulogic;
@@ -173,10 +175,6 @@ architecture rtl of axi4stream_cbor_dp_transactor is
     when ST_RSP_READ_HDR_PUT      => return "ST_RSP_READ_HDR_PUT";
     when ST_RSP_ARRAY_HDR_PREP    => return "ST_RSP_ARRAY_HDR_PREP";
     when ST_RSP_ARRAY_HDR_PUT     => return "ST_RSP_ARRAY_HDR_PUT";
-    when ST_RSP_BSTR_HDR_PREP     => return "ST_RSP_BSTR_HDR_PREP";
-    when ST_RSP_BSTR_HDR_PUT      => return "ST_RSP_BSTR_HDR_PUT";
-    when ST_RSP_BSTR_BREAK_PREP   => return "ST_RSP_BSTR_BREAK_PREP";
-    when ST_RSP_BSTR_BREAK_PUT    => return "ST_RSP_BSTR_BREAK_PUT";
     when ST_RSP_BREAK_PREP        => return "ST_RSP_BREAK_PREP";
     when ST_RSP_BREAK_PUT         => return "ST_RSP_BREAK_PUT";
     when ST_CMD_CANCELLED         => return "ST_CMD_CANCELLED";
@@ -271,7 +269,7 @@ architecture rtl of axi4stream_cbor_dp_transactor is
         rin.parser        <= nsl_data.cbor.reset;
         rin.tag           <= 0;
         rin.command_count <= 0;
-        rin.word_total    <= 0;
+        rin.word_done     <= 0;
         rin.word_count    <= 0;
         rin.indefinite    <= false;
         rin.inside_cmd    <= false;
@@ -279,6 +277,7 @@ architecture rtl of axi4stream_cbor_dp_transactor is
         rin.swd.clk       <= '0';
         rin.swd.dio.v     <= '0';
         rin.turnaround    <=  0;
+        rin.wait_cycles   <= 0;
         rin.run_val       <= '0';
         rin.is_bitbang    <= false;
         rin.par_in        <= '0';
@@ -374,7 +373,7 @@ architecture rtl of axi4stream_cbor_dp_transactor is
               rin.par_in <= '0';
               rin.par_out <= '0';
               rin.word_count <= nsl_data.cbor.arg_int(r.parser);
-              rin.word_total <= nsl_data.cbor.arg_int(r.parser);
+              rin.word_done <= 0;
 
               rin.cycle_count <= 7;
               if not r.cmd_cancelled then
@@ -412,7 +411,7 @@ architecture rtl of axi4stream_cbor_dp_transactor is
               end if;
               
               rin.word_count <= nsl_data.cbor.arg_int(r.parser)/4;
-              rin.word_total <= nsl_data.cbor.arg_int(r.parser)/4;
+              rin.word_done <= 0;
               
               rin.par_in <= '0';
               rin.par_out <= '0';
@@ -432,7 +431,8 @@ architecture rtl of axi4stream_cbor_dp_transactor is
               if not r.cmd_cancelled then
                 rin.state <= ST_DATA_GET;
               else
-                rin.state <= ST_CMD_END;
+                rin.word_count <= nsl_data.cbor.arg_int(r.parser);
+                rin.state <= ST_CMD_CANCELLED;
               end if;
             else
               -- synthesis translate_off
@@ -528,15 +528,19 @@ architecture rtl of axi4stream_cbor_dp_transactor is
             if (to_x01(swd_i.dio) & r.ack(2 downto 1)) = err_ok_c then
               if r.is_read then
                 rin.cycle_count <= 31;
-                rin.state <= ST_RSP_BSTR_HDR_PREP;
+                rin.state <= ST_DATA_SHIFT_IN;
               else
                 rin.cycle_count <= r.turnaround;
                 rin.state <= ST_ACK_TURNAROUND;
               end if;
+            elsif not r.is_read and r.tag = dp_targetsel_c then
+              rin.ack <= err_ok_c;
+              rin.cycle_count <= r.turnaround;
+              rin.state <= ST_ACK_TURNAROUND;
             else
               if r.is_read then
                 rin.cmd_cancelled <= true;
-                rin.state <= ST_RSP_READ_STATUS_PREP;
+                rin.state <= ST_DATA_PREP;
               else
                 rin.cmd_cancelled <= true;
                 rin.state <= ST_RSP_WRITE_STATUS_PREP;
@@ -594,14 +598,15 @@ architecture rtl of axi4stream_cbor_dp_transactor is
           rin.swd.dio.output <= '1';
           rin.swd.dio.v <= r.par_out;
         elsif swclk_rising then
+          rin.word_done <= r.word_done + 1;
           if r.word_count = 0 then
             rin.state <= ST_RSP_WRITE_STATUS_PREP;
-            rin.cycle_count <= r.wait_cycles;
           else
-              -- Multi-word write: do turnaround before next command
-              rin.cycle_count <= r.turnaround;
-              rin.par_out <= '0';  -- Reset parity for next word
-              rin.state <= ST_DATA_TURNAROUND;
+            -- Multi-word write: the next command follows, the line stays
+            -- driven, the target would take a pull-up for a start bit.
+            rin.cycle_count <= 7;
+            rin.par_out <= '0';  -- Reset parity for next word
+            rin.state <= ST_CMD_SHIFT;
           end if;
         end if;
 
@@ -626,7 +631,6 @@ architecture rtl of axi4stream_cbor_dp_transactor is
         elsif swclk_rising then
           rin.par_in <= r.par_in xor to_x01(swd_i.dio);
           rin.state <= ST_DATA_PREP;
-          rin.cycle_count <= r.turnaround;
         end if;
 
       when ST_DATA_TURNAROUND =>
@@ -637,8 +641,14 @@ architecture rtl of axi4stream_cbor_dp_transactor is
           if r.cycle_count /= 0 then
             rin.cycle_count <= r.cycle_count - 1;
           else
-            if r.word_count /= 0 then
-              -- Multi-word read/write: send next command
+            if r.cmd_cancelled then
+              if r.is_read then
+                rin.state <= ST_CMD_END;
+              else
+                rin.state <= ST_CMD_CANCELLED;
+              end if;
+            elsif r.word_count /= 0 then
+              -- Multi-word read: send next command
               rin.cycle_count <= 7;
               rin.state <= ST_CMD_SHIFT;
             else
@@ -681,10 +691,13 @@ architecture rtl of axi4stream_cbor_dp_transactor is
 
       when ST_DATA_PREP =>
         rin.state <= ST_DATA_PUT;
-        if r.par_in = '1' then -- parity bad
+        if r.cmd_cancelled or r.par_in = '1' then
+          -- The string has its announced length, words read zero from the
+          -- failure on.
           rin.cmd_cancelled <= true;
-          rin.state <= ST_RSP_READ_STATUS_PREP;
+          rin.encoded <= nsl_amba.axi4_stream.reset(buffer_cfg_c, nsl_data.bytestream.from_suv(x"00000000"));
         else
+          rin.word_done <= r.word_done + 1;
           rin.encoded <= nsl_amba.axi4_stream.reset(buffer_cfg_c, nsl_data.bytestream.from_suv(r.data));
         end if;
         
@@ -694,6 +707,8 @@ architecture rtl of axi4stream_cbor_dp_transactor is
             rin.word_count <= r.word_count - 1;  -- Decrement word count
             if r.word_count = 1 then  -- This was the last word
               rin.state <= ST_RSP_READ_STATUS_PREP;
+            elsif r.cmd_cancelled then
+              rin.state <= ST_DATA_PREP;
             else  -- More words to read
               rin.par_in <= '0';  -- Reset parity for next word
               rin.cycle_count <= r.turnaround;
@@ -717,9 +732,15 @@ architecture rtl of axi4stream_cbor_dp_transactor is
         end if;
 
       when ST_RSP_READ_HDR_PREP =>
-        rin.encoded <= nsl_amba.axi4_stream.reset(buffer_cfg_c, byte_string'(nsl_data.cbor.cbor_array_hdr(3)) & byte_string'(nsl_data.cbor.cbor_bstr_hdr(-1)));
         -- array header for 3 items
-        -- indefinite length bytestream header
+        -- header of a bytestream of all the words, short if possible
+        if r.word_count < 64 then
+          rin.encoded <= nsl_amba.axi4_stream.reset(buffer_cfg_c, byte_string'(nsl_data.cbor.cbor_array_hdr(3))
+            & byte_string'(nsl_data.cbor.cbor_bstr_hdr(to_unsigned(r.word_count, 6) & "00")));
+        else
+          rin.encoded <= nsl_amba.axi4_stream.reset(buffer_cfg_c, byte_string'(nsl_data.cbor.cbor_array_hdr(3))
+            & byte_string'(nsl_data.cbor.cbor_bstr_hdr(to_unsigned(r.word_count, 14) & "00")));
+        end if;
         rin.state <= ST_RSP_READ_HDR_PUT;
 
       when ST_RSP_READ_HDR_PUT =>
@@ -733,19 +754,30 @@ architecture rtl of axi4stream_cbor_dp_transactor is
       when ST_RSP_WRITE_STATUS_PREP =>
         status(3) := r.par_in;
         status(2 downto 0) := r.ack;
-        rin.encoded <= nsl_amba.axi4_stream.reset(buffer_cfg_c,
+        if r.word_done < 256 then
+          rin.encoded <= nsl_amba.axi4_stream.reset(buffer_cfg_c,
             nsl_data.cbor.cbor_array(
-              nsl_data.cbor.cbor_positive(to_unsigned(r.word_total - r.word_count, 5)),
+              nsl_data.cbor.cbor_positive(to_unsigned(r.word_done, 8)),
               nsl_data.cbor.cbor_positive(unsigned(status))
               ));
+        else
+          rin.encoded <= nsl_amba.axi4_stream.reset(buffer_cfg_c,
+            nsl_data.cbor.cbor_array(
+              nsl_data.cbor.cbor_positive(to_unsigned(r.word_done, 16)),
+              nsl_data.cbor.cbor_positive(unsigned(status))
+              ));
+        end if;
         rin.state <= ST_RSP_WRITE_STATUS_PUT;
 
       when ST_RSP_WRITE_STATUS_PUT =>
         if nsl_amba.axi4_stream.is_ready(stream_config_c, rsp_i) then
           if nsl_amba.axi4_stream.is_last(buffer_cfg_c, r.encoded) then
             if r.cmd_cancelled then
-              rin.state <= ST_CMD_CANCELLED;
+              -- The target waits for a turnaround after its acknowledge.
+              rin.cycle_count <= r.turnaround;
+              rin.state <= ST_DATA_TURNAROUND;
             else
+              rin.cycle_count <= r.wait_cycles;
               rin.state <= ST_RUN;
             end if;
           end if;
@@ -759,45 +791,26 @@ architecture rtl of axi4stream_cbor_dp_transactor is
           status(3) := r.par_in;
         end if;
         status(2 downto 0) := r.ack;
-        rin.encoded <= nsl_amba.axi4_stream.reset(buffer_cfg_c,
-          (nsl_data.cbor.cbor_break & nsl_data.cbor.cbor_positive(to_unsigned(r.word_total - r.word_count, 5))) 
-          & nsl_data.cbor.cbor_positive(unsigned(status)));
+        if r.word_done < 256 then
+          rin.encoded <= nsl_amba.axi4_stream.reset(buffer_cfg_c,
+            nsl_data.cbor.cbor_positive(to_unsigned(r.word_done, 8))
+            & nsl_data.cbor.cbor_positive(unsigned(status)));
+        else
+          rin.encoded <= nsl_amba.axi4_stream.reset(buffer_cfg_c,
+            nsl_data.cbor.cbor_positive(to_unsigned(r.word_done, 16))
+            & nsl_data.cbor.cbor_positive(unsigned(status)));
+        end if;
         rin.state <= ST_RSP_READ_STATUS_PUT;
       
       when ST_RSP_READ_STATUS_PUT =>
         if nsl_amba.axi4_stream.is_ready(stream_config_c, rsp_i) then
           if nsl_amba.axi4_stream.is_last(buffer_cfg_c, r.encoded) then
-            if r.cmd_cancelled then
-              rin.state <= ST_CMD_END;
-            else
-              rin.state <= ST_RUN;
-            end if;
+            rin.cycle_count <= r.turnaround;
+            rin.state <= ST_DATA_TURNAROUND;
           end if;
           rin.encoded <= nsl_amba.axi4_stream.shift(buffer_cfg_c, r.encoded);
         end if;
 
-      when ST_RSP_BSTR_HDR_PREP =>
-        rin.encoded <= nsl_amba.axi4_stream.reset(buffer_cfg_c, nsl_data.cbor.cbor_bstr_hdr(length => to_unsigned(4, 3)));
-        rin.state <= ST_RSP_BSTR_HDR_PUT;
-
-      when ST_RSP_BSTR_HDR_PUT =>
-        if nsl_amba.axi4_stream.is_ready(stream_config_c, rsp_i) then
-          if nsl_amba.axi4_stream.is_last(buffer_cfg_c, r.encoded) then
-            rin.state <= ST_DATA_SHIFT_IN;
-          end if;
-          rin.encoded <= nsl_amba.axi4_stream.shift(buffer_cfg_c, r.encoded);
-        end if;
-
-      when ST_RSP_BSTR_BREAK_PREP =>
-        rin.data(7 downto 0) <= nsl_data.cbor.cbor_break(0);
-        rin.last  <= true;
-        rin.state <= ST_RSP_BSTR_BREAK_PUT;
-    
-      when ST_RSP_BSTR_BREAK_PUT =>
-        if nsl_amba.axi4_stream.is_ready(stream_config_c, rsp_i) then
-          rin.state <= ST_CMD_END;
-        end if;
-          
       when ST_RSP_BREAK_PREP =>
         rin.data(7 downto 0) <= nsl_data.cbor.cbor_break(0);
         rin.last  <= true;
@@ -813,12 +826,11 @@ architecture rtl of axi4stream_cbor_dp_transactor is
           -- synthesis translate_off
           nsl_simulation.logging.log_info("[Cancelled command] Discarding data to write");
           -- synthesis translate_on
-          if r.cycle = 0 then
+          if r.cycle = 0 or r.is_bitbang then
             rin.cycle <= 3;
-            if r.word_count = 0 then
+            rin.word_count <= r.word_count - 1;
+            if r.word_count = 1 then
               rin.state <= ST_CMD_END;
-            else
-              rin.word_count <= r.word_count - 1;
             end if;
           else
             rin.cycle <= r.cycle - 1;
@@ -858,12 +870,12 @@ architecture rtl of axi4stream_cbor_dp_transactor is
                 
       when ST_CMD_SHIFT | ST_CMD_TURNAROUND | ST_ACK_SHIFT | ST_ACK_TURNAROUND | ST_DATA_SHIFT_OUT | ST_PARITY_SHIFT_OUT | ST_DATA_SHIFT_IN | ST_PARITY_SHIFT_IN | ST_DATA_TURNAROUND | ST_RUN | ST_BITBANG =>
         
-      when ST_RSP_ARRAY_HDR_PREP | ST_RSP_READ_HDR_PREP | ST_RSP_BSTR_HDR_PREP | ST_RSP_BREAK_PREP | ST_RSP_BSTR_BREAK_PREP | ST_RSP_READ_STATUS_PREP | ST_RSP_WRITE_STATUS_PREP | ST_DATA_PREP =>
+      when ST_RSP_ARRAY_HDR_PREP | ST_RSP_READ_HDR_PREP | ST_RSP_BREAK_PREP | ST_RSP_READ_STATUS_PREP | ST_RSP_WRITE_STATUS_PREP | ST_DATA_PREP =>
         
-      when ST_RSP_ARRAY_HDR_PUT | ST_RSP_READ_HDR_PUT | ST_RSP_BSTR_HDR_PUT | ST_DATA_PUT | ST_RSP_READ_STATUS_PUT | ST_RSP_WRITE_STATUS_PUT =>
+      when ST_RSP_ARRAY_HDR_PUT | ST_RSP_READ_HDR_PUT | ST_DATA_PUT | ST_RSP_READ_STATUS_PUT | ST_RSP_WRITE_STATUS_PUT =>
         rsp_o <= nsl_amba.axi4_stream.next_beat(cfg => buffer_cfg_c, b => r.encoded, last => r.last);
         
-      when ST_RSP_BREAK_PUT | ST_RSP_BSTR_BREAK_PUT =>
+      when ST_RSP_BREAK_PUT =>
         rsp_o <= nsl_amba.axi4_stream.transfer(cfg => stream_config_c, bytes => nsl_data.bytestream.from_suv(r.data(7 downto 0)), last => r.last);
 
     end case;
