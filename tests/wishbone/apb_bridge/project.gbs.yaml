@@ -1,0 +1,24 @@
+name: wishbone_apb_bridge
+
+root:
+  name: top
+  deps:
+    - nsl_wishbone.apb_bridge
+    - nsl_wishbone.wishbone
+    - nsl_wishbone.testing
+    - nsl_amba.apb
+    - nsl_simulation.driver
+    - nsl_simulation.logging
+  sources:
+    - file_type: vhdl
+      files:
+        - src/tb.vhd
+
+output:
+  - name: simulation
+    topcell: tb
+    simulation:
+      success_regex: "Terminating with error level: 0"
+    outputs:
+      - type: simulation-log
+        path: simulation.log

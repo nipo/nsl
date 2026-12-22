@@ -977,6 +977,9 @@ projects:
   - name: usb_ncm
     path: usb_ncm
     tags: [ghdl, simulation]
+  - name: wishbone_apb_bridge
+    path: wishbone/apb_bridge
+    tags: [ghdl, yavs, simulation]
   - name: wishbone_base
     path: wishbone/base
     tags: [ghdl, yavs_xfail, simulation]
