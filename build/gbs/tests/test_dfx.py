@@ -196,6 +196,16 @@ def test_partition_ports(control, ports):
                      "irq_o", "mode_i"]
 
 
+def test_control_platform_id_is_optional():
+    control = vhdl.files(interface(control="signal"), "x.yaml")["accel_rp_control.vhd"]
+
+    assert "platform_id_c   : boolean := true;" in control
+    assert "with_id : if platform_id_c generate" in control
+    assert "without_id : if not platform_id_c generate" in control
+    bus = vhdl.files(interface(), "x.yaml")["accel_rp.vhd"]
+    assert "platform_id_c   => platform_id_c," in bus
+
+
 def test_control_uses_nsl_rather_than_copies():
     control = vhdl.files(interface(), "x.yaml")["accel_rp_control.vhd"]
 

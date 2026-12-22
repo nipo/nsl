@@ -208,6 +208,9 @@ _CONTROL_PORTS = [
 ]
 
 _CONTROL_GENERICS = """    ctrl_config_c   : nsl_amba.axi4_mm.config_t;
+    -- The device has one USR_ACCESS: in a design with several
+    -- partitions, false for all of them but one
+    platform_id_c   : boolean := true;
     simulation_id_c : unsigned(31 downto 0) := x"00000000\""""
 
 
@@ -281,7 +284,8 @@ library nsl_amba, nsl_xilinx;
 --        decoupled_i: 1 until the module is out of reset and coupled
 --        again (xlnx,pr-decoupler).
 --   0x4  platform ID: USR_ACCESS of the running bitstream,
---        simulation_id_c in simulation.
+--        simulation_id_c in simulation. 0 if platform_id_c is false:
+--        the device has one USR_ACCESS, which another partition reads.
 entity {name} is
   generic (
 {_CONTROL_GENERICS}
@@ -348,13 +352,19 @@ begin
     end case;
   end process;
 
-  id : nsl_xilinx.usr_access.usr_access_reader
-    generic map (
-      simulation_value_c => simulation_id_c)
-    port map (
-      clock_i   => clock_i,
-      reset_n_i => reset_n_i,
-      value_o   => id_s);
+  with_id : if platform_id_c generate
+    id : nsl_xilinx.usr_access.usr_access_reader
+      generic map (
+        simulation_value_c => simulation_id_c)
+      port map (
+        clock_i   => clock_i,
+        reset_n_i => reset_n_i,
+        value_o   => id_s);
+  end generate;
+
+  without_id : if not platform_id_c generate
+    id_s <= (others => '0');
+  end generate;
 
   decouple_o <= r.decouple;
 
@@ -435,6 +445,7 @@ def _partition(interface: Interface, header: str) -> str:
             isolation += f"""  control : {pkg}{n}_control
     generic map (
       ctrl_config_c   => ctrl_config_c,
+      platform_id_c   => platform_id_c,
       simulation_id_c => simulation_id_c)
     port map (
       clock_i     => {clock},
