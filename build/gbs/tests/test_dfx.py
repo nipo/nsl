@@ -41,12 +41,33 @@ def test_parse():
     assert i.ports[3].width == 4
 
 
+def test_short_ports():
+    i = interface(ports={"in": {"axi4-stream": "in", "bytes": 3, "last": True},
+                         "irq": "out", "mode": "in 4"})
+
+    assert [(p.name, p.kind, p.direction, p.width) for p in i.ports] == [
+        ("in", "axi4-stream", "in", 0), ("irq", "std_ulogic", "out", 0),
+        ("mode", "std_ulogic_vector", "in", 4)]
+    assert i.ports[0].stream.bytes == 3 and i.ports[0].stream.last
+
+
+def test_library_defaults_to_work():
+    i = interface(library=None)
+
+    assert i.library == i.entity_library == "work"
+    assert vhdl.partition_names(i)["rm"] == "work.accel_rp_rm"
+
+
 def test_module_defaults_to_entity_name():
     assert interface(module=None).module == "accel_rp_module"
 
 
 @pytest.mark.parametrize("changes, message", [
-    (dict(library=None), "missing 'library'"),
+    (dict(library=None, entity="cpu.cfu"), "missing 'library'"),
+    (dict(library="work", entity="cpu.cfu"), "may not be work"),
+    (dict(ports={"a": "inout"}), "expected 'in', 'out'"),
+    (dict(ports={"a": {"axi4-stream": "in", "direction": "in", "bytes": 1}}),
+     "gives the direction"),
     (dict(entity="Accel"), "no valid name"),
     (dict(module="accel_rp_rm"), "name of a generated unit"),
     (dict(control="axi"), "'control' must be one of"),
