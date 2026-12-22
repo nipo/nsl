@@ -127,6 +127,11 @@ Control registers, 32 bits:
 | 0x0 | bit 0: write 1 to decouple (`decouple_o`), 0 to couple. Reads `decoupled_i`: with the generated decoupler, 1 until the module is out of reset and coupled again (Linux `xlnx,pr-decoupler`). |
 | 0x4 | Platform ID: USR_ACCESS of the running bitstream, which gbs sets to the USERID of the platform. A partial bitstream fits if its header has the same `UserID`. |
 
+The device has one USR_ACCESS primitive: in a design with several
+partitions, set generic `platform_id_c` to false on the control registers of
+all but one (on the entity in `bus` mode, on `<name>_control` otherwise).
+Their register 0x4 reads 0; the platform ID is that of the other one.
+
 While decoupled, streams are cut by `nsl_amba.decoupler.axi4_stream_decoupler`,
 and outputs of the module read 0.
 
