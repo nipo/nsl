@@ -43,7 +43,7 @@ from __future__ import annotations
 
 from .description import Interface, Port
 
-__all__ = ["file_names", "files", "partition_files", "partition_names",
+__all__ = ["file_names", "files", "partition_files", "partition_names", "partition_units",
            "partition_libraries", "PARTITIONS", "DEPENDENCIES", "dependencies"]
 
 # Names of the flat signals of a stream field, in the partition entity
@@ -64,6 +64,11 @@ DEPENDENCIES = {
     "rm": {"nsl_amba.axi4_stream", "nsl_amba.packer"},
     "partition": {"nsl_amba.axi4_stream", "nsl_amba.decoupler", "nsl_amba.packer"},
 }
+
+
+def partition_units(interface: Interface) -> dict[str, str]:
+    """Role to the name of its unit"""
+    return _units(interface)
 
 
 def _units(interface: Interface) -> dict[str, str]:

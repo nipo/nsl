@@ -90,6 +90,11 @@ class DfxGenerateDispatcher(BaseDispatcher):
         task = DfxGenerateTask(self, source, interface, where, list(outputs.values()),
                                consume=False)
         register = getattr(self.context, "generated_sources_register", None)
+        # The black box of the static design: the DFX flow finds the cell
+        # of the partition by its entity
+        cell_register = getattr(self.context, "dfx_cell_register", None)
+        if cell_register is not None and source.file_type == DESCRIPTION_TYPE:
+            cell_register(source.path, vhdl.partition_units(interface)["rm"])
         partitions = vhdl.partition_names(interface)
         for partition, output in outputs.items():
             name = partitions[partition]

@@ -89,9 +89,10 @@ It adds four partitions, each named after the unit it has:
 - `accel.accel_rp`: entity `accel_rp`, which the static design
   instantiates. Ports: the clock, the reset, those of `control` (below),
   then those of the module. It holds the reconfigurable cell, instance
-  `rm`, and around it, unless `control` is `none`, the decoupler. Being the
-  only black box of the static design, the partition needs no `instance`
-  in the platform; if given, it is `<instance of accel_rp>/rm`.
+  `rm`, and around it, unless `control` is `none`, the decoupler. The
+  plugin tells gbs the entity of `rm` (`BuildContext.dfx_cell_register()`):
+  the platform needs no `instance` for the partition, gbs finds the cell by
+  it. An `instance`, if given, is `<instance of accel_rp>/rm`.
 - `accel.accel_rp_rm`: entity `accel_rp_rm`, the reconfigurable cell and
   top of module builds: flat ports to records, around the module.
 - `accel.accel_rp_control`: entity `accel_rp_control`, the control
