@@ -123,6 +123,23 @@ begin
       swd_check("first word", AP_DRW, x"12345678" + divisor);
       swd_check("second word", DP_RDBUFF, x"cafef00d" + divisor);
 
+      -- Operations may start on any cycle of the SWCLK period.
+      for phase in 0 to divisor
+      loop
+        for i in 1 to phase
+        loop
+          wait until falling_edge(clock_s);
+        end loop;
+        swd_check("DP IDR, phase " & integer'image(phase), SWD_APB_REG_DP0, dp_idr_c);
+
+        for i in 1 to phase
+        loop
+          wait until falling_edge(clock_s);
+        end loop;
+        reg_write(SWD_APB_REG_TURNAROUND, x"00000000");
+        swd_check("DP IDR after turnaround, phase " & integer'image(phase), SWD_APB_REG_DP0, dp_idr_c);
+      end loop;
+
       -- All inverted: acknowledge 1 reads 6, and parity is wrong, data
       -- having an even size.
       corrupt_s <= '1';
