@@ -10,14 +10,15 @@ ordinary dependencies::
 
     root:
       deps:
-        - accel.accel_rp_shell         # static design
-        # or accel.accel_rp            # module build
+        - accel.accelerator            # static design
+        # or accel.accelerator_rm      # module build
 
 The repository has partitions in the library named in the description,
 which is that of the modules, each one named after the unit it has:
-``<entity>_pkg`` (configurations and components), ``<entity>_shell``
-(static side) and ``<entity>`` (module side). Other repositories may
-have partitions of the same library. The source of these partitions is
+``<entity>_pkg`` (configurations and components), ``<entity>_control``
+(control registers), ``<entity>_rm`` (module side) and ``<entity>``
+(static side), which may be in another library. Other repositories may
+have partitions of the same libraries. The source of these partitions is
 the description itself, from which the dispatcher generates the VHDL;
 their dependencies are the NSL partitions it needs.
 
@@ -38,7 +39,7 @@ from gbs.repository.loader import LoadError, RepositoryLoader
 from gbs.repository.model import Partition, Repository, SourceFile
 
 from .description import Interface, InterfaceError
-from .vhdl import DEPENDENCIES, partition_names
+from .vhdl import dependencies, partition_names
 
 __all__ = ["DfxPartitionLoader", "DfxPartitionRepository", "description_read",
            "DESCRIPTION_TYPE", "PLATFORM_TYPE"]
@@ -95,7 +96,12 @@ class DfxPartitionRepository(Repository):
         names = ", ".join(i.library for i in interfaces)
         super().__init__(f"dfx({names})", path.parent)
         self.path = path
-        self.interfaces = {i.library: i for i in interfaces}
+        self.interfaces = interfaces
+        # Partition name to (interface, role)
+        self.roles = {}
+        for interface in interfaces:
+            for role, name in partition_names(interface).items():
+                self.roles[name] = (interface, role)
         self.platform = platform
         self.definition_files = []
 
@@ -103,18 +109,11 @@ class DfxPartitionRepository(Repository):
         return {PLATFORM_TYPE} if self.platform else {DESCRIPTION_TYPE}
 
     def partition_lookup(self, partition_name, filter_vars):
-        library = partition_name.partition(".")[0]
-        interface = self.interfaces.get(library)
-        if interface is None:
+        found = self.roles.get(partition_name)
+        if found is None:
             return None
-        names = partition_names(interface)
-        roles = {name: role for role, name in names.items()}
-        role = roles.get(partition_name)
-        if role is None:
-            return None
-        deps = set(DEPENDENCIES[role])
-        if role != "pkg":
-            deps.add(names["pkg"])
+        interface, role = found
+        deps = dependencies(interface, role)
         # A package is already the dfx-platform source of module builds,
         # and resources are singletons by path: it stands for the
         # description too, the dispatcher reads it without consuming it.
@@ -136,4 +135,7 @@ class DfxPartitionLoader(RepositoryLoader):
         libraries = [i.library for i in interfaces]
         if len(set(libraries)) != len(libraries):
             raise LoadError(f"{path}: several partitions use the same library")
+        names = [n for i in interfaces for n in partition_names(i).values()]
+        if len(set(names)) != len(names):
+            raise LoadError(f"{path}: several partitions generate the same unit")
         return DfxPartitionRepository(path, interfaces, zipfile.is_zipfile(path))

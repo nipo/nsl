@@ -66,14 +66,15 @@ class DfxGenerateDispatcher(BaseDispatcher):
         return {self.context.output_path / self.OUTPUT_DIRECTORY}
 
     def generate(self, source, where, interface, resolved):
-        directory = self.context.output_path / self.OUTPUT_DIRECTORY / interface.library
+        directory = self.context.output_path / self.OUTPUT_DIRECTORY
         names = vhdl.partition_files(interface)
+        libraries = vhdl.partition_libraries(interface)
         outputs = {}
         for partition in vhdl.PARTITIONS:
             outputs[partition] = self.context.get_resource(
-                path=directory / names[partition],
+                path=directory / libraries[partition] / names[partition],
                 file_type="vhdl",
-                library=interface.library,
+                library=libraries[partition],
                 typology=ResourceTypology.INTERMEDIATE,
                 generated_by=self.name)
 
@@ -98,10 +99,17 @@ class DfxGenerateDispatcher(BaseDispatcher):
                 dependencies = set(nsl)
                 if partition != "pkg":
                     dependencies.add(outputs["pkg"])
+                if partition == "partition":
+                    dependencies.add(outputs["control"])
                 self.context.add_pending(output, source_dependencies=dependencies,
                                          before=source)
             else:
                 self.context.remove_pending(output.path)
+        # The description is the source of partitions of up to two
+        # libraries, and gbs gave it the library of one of them. It is no
+        # HDL: without a library, it adds no false dependency between
+        # them, the generated units have the real ones.
+        source.library = None
         if source.file_type == DESCRIPTION_TYPE:
             task.add_input(source, consume=True)
         self.info(f"DFX partition {interface.entity} generated in library "

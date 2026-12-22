@@ -48,7 +48,11 @@ def test_module_defaults_to_entity_name():
 @pytest.mark.parametrize("changes, message", [
     (dict(library=None), "missing 'library'"),
     (dict(entity="Accel"), "no valid name"),
-    (dict(module="accel_rp"), "different names"),
+    (dict(module="accel_rp_rm"), "name of a generated unit"),
+    (dict(control="axi"), "'control' must be one of"),
+    (dict(entity="a.b.c"), "no valid name"),
+    (dict(clock="Clk"), "no valid name"),
+    (dict(clock="mode_i"), "used twice: mode_i"),
     (dict(module="lib.core"), "no valid name"),
     (dict(ports={}), "non-empty mapping"),
     (dict(extra=1), "unknown keys: extra"),
@@ -83,7 +87,8 @@ def test_stream_config_and_fields():
 
 def port_clause(text, unit):
     """Ports of an entity or component, in order: [(name, mode, type)]"""
-    match = re.search(rf"(entity|component) {unit} is\s+port \((.*?)\n\s*\);", text, re.S)
+    match = re.search(rf"(entity|component) {unit} is\s+(?:generic \(.*?\);\s+)?"
+                      rf"port \((.*?)\n\s*\);", text, re.S)
     ports = []
     for line in match.group(2).split(";"):
         name, rest = line.split(":", 1)
@@ -95,17 +100,34 @@ def port_clause(text, unit):
 def test_files_and_partitions():
     i = interface()
 
-    assert vhdl.file_names(i) == ["accel_rp_pkg.vhd", "accel_rp_shell.vhd", "accel_rp.vhd"]
+    assert vhdl.file_names(i) == ["accel_rp_pkg.vhd", "accel_rp_control.vhd",
+                                  "accel_rp_rm.vhd", "accel_rp.vhd"]
     assert vhdl.partition_names(i) == {"pkg": "accel.accel_rp_pkg",
-                                       "shell": "accel.accel_rp_shell",
-                                       "module": "accel.accel_rp"}
+                                       "control": "accel.accel_rp_control",
+                                       "rm": "accel.accel_rp_rm",
+                                       "partition": "accel.accel_rp"}
+
+
+def test_entity_in_another_library():
+    i = interface(entity="cpu.cpu_cfu")
+
+    assert (i.entity_library, i.entity, i.library) == ("cpu", "cpu_cfu", "accel")
+    assert vhdl.partition_names(i)["partition"] == "cpu.cpu_cfu"
+    assert vhdl.partition_names(i)["rm"] == "accel.cpu_cfu_rm"
+    partition = vhdl.files(i, "x.yaml")["cpu_cfu.vhd"]
+    # Binds the black box of the library of the modules
+    assert "library nsl_amba, accel;\nuse accel.all;\n" in partition
+    # The components by selected names: the use clause makes the entities
+    # of the same names visible
+    assert "use accel.cpu_cfu_pkg.all" not in partition
+    assert "rm : accel.cpu_cfu_pkg.cpu_cfu_rm\n" in partition
 
 
 def test_black_box_matches_the_module_side():
     files = vhdl.files(interface(), "x.yaml")
 
-    component = port_clause(files["accel_rp_pkg.vhd"], "accel_rp")
-    entity = port_clause(files["accel_rp.vhd"], "accel_rp")
+    component = port_clause(files["accel_rp_pkg.vhd"], "accel_rp_rm")
+    entity = port_clause(files["accel_rp_rm.vhd"], "accel_rp_rm")
 
     assert component == entity
     assert [n for n, _, _ in entity] == [
@@ -131,34 +153,92 @@ def test_module_ports():
     ]
 
 
-def test_shell_uses_nsl_rather_than_copies():
-    """The decoupler logic is that of the NSL the project loads"""
-    shell = vhdl.files(interface(), "x.yaml")["accel_rp_shell.vhd"]
+def test_clock_and_reset_names():
+    files = vhdl.files(interface(clock="clk_i", reset="rstn_i"), "x.yaml")
 
+    for text, unit in ((files["accel_rp_pkg.vhd"], "accel_core"),
+                       (files["accel_rp.vhd"], "accel_rp")):
+        assert [n for n, _, _ in port_clause(text, unit)][:2] == ["clk_i", "rstn_i"]
+    assert "clk_i  => clock," in files["accel_rp_rm.vhd"]
+
+
+@pytest.mark.parametrize("control, ports", [
+    ("bus", ["ctrl_i", "ctrl_o", "decoupled_o"]),
+    ("signal", ["decouple_i", "decoupled_o"]),
+    ("none", []),
+])
+def test_partition_ports(control, ports):
+    partition = vhdl.files(interface(control=control), "x.yaml")["accel_rp.vhd"]
+
+    names = [n for n, _, _ in port_clause(partition, "accel_rp")]
+    assert names == ["clock_i", "reset_n_i", *ports, "in_i", "in_o", "out_o", "out_i",
+                     "irq_o", "mode_i"]
+
+
+def test_control_uses_nsl_rather_than_copies():
+    control = vhdl.files(interface(), "x.yaml")["accel_rp_control.vhd"]
+
+    for unit in ("nsl_amba.axi4_mm.axi4_mm_lite_regmap",
+                 "nsl_xilinx.usr_access.usr_access_reader"):
+        assert f": {unit}\n" in control
+    assert "when 0 => r_value_s(0) <= decoupled_i;" in control
+    assert "decouple_o <= r.decouple;" in control
+
+
+def test_bus_partition_has_control_and_gates():
+    """The decoupler logic is that of the NSL the project loads"""
+    partition = vhdl.files(interface(), "x.yaml")["accel_rp.vhd"]
+
+    assert "control : accel.accel_rp_pkg.accel_rp_control\n" in partition
     for unit in ("nsl_amba.decoupler.decoupler_sequencer",
                  "nsl_amba.decoupler.axi4_stream_decoupler",
                  "nsl_amba.packer.axi4_stream_master_packer",
-                 "nsl_amba.packer.axi4_stream_slave_packer",
-                 "nsl_amba.axi4_mm.axi4_mm_lite_regmap",
-                 "nsl_xilinx.usr_access.usr_access_reader"):
-        assert f": {unit}\n" in shell
-    assert shell.count("axi4_stream_decoupler") == 2
-    assert "rp : accel_rp\n" in shell
+                 "nsl_amba.packer.axi4_stream_slave_packer"):
+        assert f": {unit}\n" in partition
+    assert partition.count("axi4_stream_decoupler") == 2
+    assert "rm : accel.accel_rp_pkg.accel_rp_rm\n" in partition
+    assert re.search(r"reset_n\s+=> rm_reset_n_s", partition)
 
 
-def test_shell_streams_go_through_the_decoupler():
-    shell = vhdl.files(interface(), "x.yaml")["accel_rp_shell.vhd"]
+def test_bus_partition_streams_go_through_the_decoupler():
+    partition = vhdl.files(interface(), "x.yaml")["accel_rp.vhd"]
 
     # Static side ports reach the gates only, the black box the packers
-    assert re.search(r"in_gate .*in_i\s+=> in_i,.*out_o\s+=> in_rp_s\.m", shell, re.S)
-    assert re.search(r"out_gate .*in_i\s+=> out_rp_s\.m,.*out_o\s+=> out_o,", shell, re.S)
-    assert "in_tready  => in_tready_s" in shell
-    assert "out_tready" not in shell  # no ready on that stream
-    assert "irq_o <= irq_s when decoupled_s = '0' else '0';" in shell
+    assert re.search(r"in_gate .*in_i\s+=> in_i,.*out_o\s+=> in_rm_s\.m", partition, re.S)
+    assert re.search(r"out_gate .*in_i\s+=> out_rm_s\.m,.*out_o\s+=> out_o,", partition, re.S)
+    assert "in_tready  => in_tready_s" in partition
+    assert "out_tready" not in partition  # no ready on that stream
+    assert "irq_o <= irq_s when decoupled_s = '0' else '0';" in partition
+
+
+def test_signal_partition_is_driven_by_its_port():
+    partition = vhdl.files(interface(control="signal"), "x.yaml")["accel_rp.vhd"]
+
+    assert "decouple_s <= decouple_i;" in partition
+    assert "_control" not in partition
+    assert partition.count("axi4_stream_decoupler") == 2
+
+
+def test_none_partition_has_no_isolation():
+    partition = vhdl.files(interface(control="none"), "x.yaml")["accel_rp.vhd"]
+
+    for word in ("decoupler", "_control", "decoupled_s"):
+        assert word not in partition
+    assert re.search(r"reset_n\s+=> reset_n_i,", partition)
+    assert "irq_o <= irq_s;" in partition
+
+
+def test_dependencies():
+    i = interface()
+    names = vhdl.partition_names(i)
+
+    assert names["control"] in vhdl.dependencies(i, "partition")
+    assert names["rm"] not in vhdl.dependencies(i, "partition")  # the black box
+    assert names["control"] not in vhdl.dependencies(interface(control="none"), "partition")
 
 
 def test_module_wrapper_instantiates_the_module_component():
-    wrapper = vhdl.files(interface(), "x.yaml")["accel_rp.vhd"]
+    wrapper = vhdl.files(interface(), "x.yaml")["accel_rp_rm.vhd"]
 
     assert "module : accel_core\n" in wrapper
     assert "mode_s <= std_ulogic_vector(mode);" in wrapper
@@ -186,11 +266,21 @@ def test_load_description(tmp_path):
     assert repository.file_types() == {DESCRIPTION_TYPE}
     assert repository.partition_lookup("accel.accel_rp_other", {}) is None
     assert repository.partition_lookup("other.accel_rp", {}) is None
-    shell = repository.partition_lookup("accel.accel_rp_shell", {})
-    assert [(s.path, s.file_type) for s in shell.sources] == [(path, DESCRIPTION_TYPE)]
-    assert shell.deps == vhdl.DEPENDENCIES["shell"] | {"accel.accel_rp_pkg"}
+    partition = repository.partition_lookup("accel.accel_rp", {})
+    assert [(s.path, s.file_type) for s in partition.sources] == [(path, DESCRIPTION_TYPE)]
+    assert partition.deps == vhdl.dependencies(interface(), "partition")
     assert repository.partition_lookup("accel.accel_rp_pkg", {}).deps == \
         vhdl.DEPENDENCIES["pkg"]
+
+
+def test_load_entity_of_another_library(tmp_path):
+    path = description(tmp_path, text=INTERFACE.replace("entity: accel_rp", "entity: cpu.cfu"))
+
+    repository = DfxPartitionLoader(path).load()
+
+    assert repository.partition_lookup("cpu.cfu", {}) is not None
+    assert repository.partition_lookup("accel.cfu_rm", {}) is not None
+    assert repository.partition_lookup("accel.cfu", {}) is None
 
 
 def test_load_package(tmp_path):
@@ -230,3 +320,15 @@ def test_load_package_without_description(tmp_path):
 
     with pytest.raises(LoadError, match="describes no partition interface"):
         DfxPartitionLoader(package).load()
+
+
+def test_name_prefixes_the_other_units():
+    i = interface(entity="cpu.cpu_cfu", name="text")
+
+    assert vhdl.partition_names(i) == {"pkg": "accel.text_pkg", "control": "accel.text_control",
+                                       "rm": "accel.text_rm", "partition": "cpu.cpu_cfu"}
+    files = vhdl.files(i, "x.yaml")
+    assert "entity text_rm is" in files["text_rm.vhd"]
+    assert "rm : accel.text_pkg.text_rm\n" in files["cpu_cfu.vhd"]
+    assert interface(name="text").module == "accel_core"
+    assert interface(name="text", module=None).module == "text_module"

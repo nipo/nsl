@@ -6,9 +6,11 @@ read here::
 
     region: [SLICE_X38Y60:SLICE_X47Y119]
     interface:
-      library: accel                # library of the generated units
-      entity: accel_rp              # black box entity, flat ports
+      library: accel                # library of the generated units, and of the modules
+      entity: accelerator           # what the static design instantiates
+      name: accelerator             # prefix of the other generated units (default: entity)
       module: accel_core            # entity every module implements
+      control: bus                  # bus (default), signal or none
       ports:
         in:   {type: axi4-stream, direction: in, bytes: 3, last: true}
         out:  {type: axi4-stream, direction: out, bytes: 3, last: true}
@@ -18,9 +20,16 @@ read here::
 Directions are seen from the module.
 
 The generated units go in the library of the modules: the module
-wrapper instantiates the module through a component, which every tool
-binds to the entity of the same name in the library of the wrapper.
-Vivado also finds it in another library, GHDL does not.
+wrapper instantiates the module through a component, which binds to the
+entity of the same name in its library. Only the entity the static
+design instantiates may be put in another library, as ``lib.name``: a
+replacement of a unit some IP binds by component, such as the NeoRV32
+CFU. It sees the units of the library of the modules through a use
+clause, that library is then analysed first.
+
+``clock`` and ``reset`` name the clock and the (active low) reset ports
+of that entity and of the modules, ``clock_i`` and ``reset_n_i`` by
+default.
 """
 
 from __future__ import annotations
@@ -31,7 +40,10 @@ from typing import Any, Optional
 __all__ = ["Interface", "InterfaceError", "Port", "Stream"]
 
 _NAME = re.compile(r"[a-z][a-z0-9]*(_[a-z0-9]+)*")
-_RESERVED = {"clock", "reset_n", "ctrl", "decoupled", "rp"}
+_RESERVED = {"clock", "reset_n", "ctrl", "decouple", "decoupled", "rm"}
+_QUALIFIED = re.compile(r"(?:([a-z][a-z0-9]*(?:_[a-z0-9]+)*)\.)?([a-z][a-z0-9]*(?:_[a-z0-9]+)*)")
+
+CONTROLS = ("bus", "signal", "none")
 
 
 class InterfaceError(ValueError):
@@ -183,15 +195,31 @@ class Interface:
     """Interface of a reconfigurable partition
 
     Attributes:
-        library: Library of the generated units
-        entity: Name of the black box entity, with flat ports
+        library: Library of the generated units and of the modules
+        entity: Entity the static design instantiates
         module: Entity every module implements, with record ports
         ports: Ports besides the clock and the reset, in order
+        name: Prefix of the names of the other generated units, entity
+            by default
+        entity_library: Library of entity, that of the units by default
+        control: Where the decoupler control is: bus, the entity has an
+            AXI4-Lite control port; signal, it has decouple_i and
+            decoupled_o, the control entity being instantiated apart;
+            none, it has no isolation at all
+        clock: Clock port of the entity and of the modules
+        reset: Active low reset port of the entity and of the modules
     """
     library: str
     entity: str
     module: str
     ports: tuple[Port, ...] = field(default_factory=tuple)
+    entity_library: str = ""
+    name: str = ""
+    control: str = "bus"
+    clock: str = "clock_i"
+    reset: str = "reset_n_i"
+
+    KEYS = {"library", "entity", "name", "module", "ports", "control", "clock", "reset"}
 
     @classmethod
     def parse(cls, data: Any) -> "Interface":
@@ -202,22 +230,76 @@ class Interface:
         """
         if not isinstance(data, dict):
             raise InterfaceError("'interface' must be a mapping")
-        unknown = set(data) - {"library", "entity", "module", "ports"}
+        unknown = set(data) - cls.KEYS
         if unknown:
             raise InterfaceError(f"unknown keys: {', '.join(sorted(map(str, unknown)))}")
         for key in ("library", "entity", "ports"):
             if key not in data:
                 raise InterfaceError(f"missing '{key}'")
         library = _name("library", data["library"])
-        entity = _name("entity", data["entity"])
-        module = _name("module", data.get("module", f"{entity}_module"))
-        if module == entity:
-            raise InterfaceError("'module' and 'entity' must have different names")
+        qualified = data["entity"]
+        match = _QUALIFIED.fullmatch(qualified) if isinstance(qualified, str) else None
+        if match is None:
+            _name("entity", qualified)
+        entity_library, entity = match.group(1) or library, match.group(2)
+        name = _name("name", data.get("name", entity))
+        module = _name("module", data.get("module", f"{name}_module"))
+        units = {entity, f"{name}_pkg", f"{name}_control", f"{name}_rm"}
+        if module in units:
+            raise InterfaceError(f"'module' may not be named {module}, the name of "
+                                 f"a generated unit")
+        control = data.get("control", "bus")
+        if control not in CONTROLS:
+            raise InterfaceError(f"'control' must be one of {', '.join(CONTROLS)}")
+        clock = _name("clock", data.get("clock", "clock_i"))
+        reset = _name("reset", data.get("reset", "reset_n_i"))
         ports = data["ports"]
         if not isinstance(ports, dict) or not ports:
             raise InterfaceError("'ports' must be a non-empty mapping")
-        return cls(library, entity, module,
-                   tuple(Port.parse(name, p) for name, p in ports.items()))
+        interface = cls(library, entity, module,
+                        tuple(Port.parse(name, p) for name, p in ports.items()),
+                        entity_library, name, control, clock, reset)
+        names = [n for n, _, _ in interface.entity_ports()]
+        clashes = sorted({n for n in names if names.count(n) > 1})
+        if clashes:
+            raise InterfaceError(f"port names used twice: {', '.join(clashes)}")
+        return interface
+
+    def entity_ports(self) -> list[tuple[str, str, str]]:
+        """Ports of the entity the static design instantiates: (name,
+        mode, type)"""
+        ports = [(self.clock, "in", "std_ulogic"), (self.reset, "in", "std_ulogic")]
+        if self.control == "bus":
+            ports += [("ctrl_i", "in", "nsl_amba.axi4_mm.master_t"),
+                      ("ctrl_o", "out", "nsl_amba.axi4_mm.slave_t"),
+                      ("decoupled_o", "out", "std_ulogic")]
+        elif self.control == "signal":
+            ports += [("decouple_i", "in", "std_ulogic"),
+                      ("decoupled_o", "out", "std_ulogic")]
+        return ports + self.record_ports()
+
+    def record_ports(self) -> list[tuple[str, str, str]]:
+        """Ports of the module entity, clock and reset aside: (name,
+        mode, type)"""
+        ports = []
+        for port in self.ports:
+            if port.stream is not None:
+                if port.direction == "in":
+                    ports += [(f"{port.name}_i", "in", "nsl_amba.axi4_stream.master_t"),
+                              (f"{port.name}_o", "out", "nsl_amba.axi4_stream.slave_t")]
+                else:
+                    ports += [(f"{port.name}_o", "out", "nsl_amba.axi4_stream.master_t"),
+                              (f"{port.name}_i", "in", "nsl_amba.axi4_stream.slave_t")]
+            else:
+                suffix = "_i" if port.direction == "in" else "_o"
+                type_ = ("std_ulogic" if port.kind == "std_ulogic"
+                         else f"std_ulogic_vector({port.width - 1} downto 0)")
+                ports.append((f"{port.name}{suffix}", port.direction, type_))
+        return ports
+
+    def module_ports(self) -> list[tuple[str, str, str]]:
+        return [(self.clock, "in", "std_ulogic"), (self.reset, "in", "std_ulogic"),
+                *self.record_ports()]
 
     @property
     def streams(self) -> list[Port]:
