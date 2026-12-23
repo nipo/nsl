@@ -13,3 +13,4 @@ NSL supports many wire protocols.
    nsl_jtag/index
    nsl_uart/index
    nsl_ntdp/index
+   nsl_jesd204/index
