@@ -494,9 +494,11 @@ package body jesd204 is
       sync.comma_value := (0 => nsl_line_coding.ibm_8b10b.K28_5.data,
                            others => x"00");
       sync.comma_mask := (0 => x"ff", others => x"00");
+      sync.comma_k := (0 => '1', others => '0');
       sync.comma_byte_count := 1;
       sync.idle_pattern := (0 => nsl_line_coding.ibm_8b10b.K28_5.data,
                             others => x"00");
+      sync.idle_k := (0 => '1', others => '0');
       sync.idle_byte_count := 1;
     elsif raw_64b66b then
       encoding := nsl_transceiver.lane.ENCODING_RAW;
