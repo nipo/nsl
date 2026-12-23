@@ -1106,3 +1106,6 @@ projects:
   - name: jesd204_adapter_8b10b
     path: jesd204/adapter_8b10b
     tags: [ghdl, yavs, simulation]
+  - name: jesd204_adapter_cluster
+    path: jesd204/adapter_cluster
+    tags: [ghdl, yavs, simulation]
