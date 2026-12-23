@@ -29,7 +29,7 @@ repositories:
 
 ## DFX partitions
 
-For partial reconfiguration with gbs (`dfx:` output groups, Vivado), the
+For partial reconfiguration with gbs (`dfx:` root partitions, Vivado), the
 plugin generates the logic around a reconfigurable partition from its
 description, so that neither the static design nor the modules have to
 write it: decoupler, its control registers, and the conversion between
