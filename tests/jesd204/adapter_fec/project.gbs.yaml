@@ -1,0 +1,31 @@
+name: jesd204_adapter_fec
+
+root:
+  name: top
+  deps:
+    - nsl_simulation.driver
+    - nsl_simulation.logging
+    - nsl_jesd204.jesd204
+    - nsl_jesd204.adapter
+    - nsl_transceiver.lane
+    - nsl_fixed_point.fixed_point
+    - nsl_fixed_point.stream
+  sources:
+    - file_type: vhdl
+      files:
+        - ../adapter/src/sample_reference.vhd
+        - ../adapter/src/sample_source.vhd
+        - ../adapter/src/sample_checker.vhd
+        - ../adapter/src/link_checker.vhd
+        - src/tb.vhd
+
+output:
+  - name: simulation
+    topcell: tb
+    filter_vars:
+      hwdep: simulation
+    simulation:
+      success_regex: "Terminating with error level: 0"
+    outputs:
+      - type: simulation-log
+        path: simulation.log
