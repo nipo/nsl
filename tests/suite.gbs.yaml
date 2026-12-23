@@ -1091,3 +1091,9 @@ projects:
   - name: jesd204_coding
     path: jesd204/coding
     tags: [ghdl, yavs, simulation]
+  - name: jesd204_link_64b66b
+    path: jesd204/link_64b66b
+    tags: [ghdl, yavs, simulation]
+  - name: jesd204_link_8b10b
+    path: jesd204/link_8b10b
+    tags: [ghdl, yavs, simulation]

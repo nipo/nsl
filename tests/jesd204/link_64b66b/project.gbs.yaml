@@ -1,0 +1,28 @@
+name: jesd204_link_64b66b
+
+root:
+  name: top
+  deps:
+    - nsl_simulation.assertions
+    - nsl_simulation.logging
+    - nsl_jesd204.jesd204
+    - nsl_jesd204.link
+    - nsl_simulation.driver
+    - nsl_data.bytestream
+    - nsl_transceiver.lane
+  sources:
+    - file_type: vhdl
+      files:
+        - ../link/src/lane_checker.vhd
+        - src/tb.vhd
+
+output:
+  - name: simulation
+    topcell: tb
+    filter_vars:
+      hwdep: simulation
+    simulation:
+      success_regex: "Terminating with error level: 0"
+    outputs:
+      - type: simulation-log
+        path: simulation.log
