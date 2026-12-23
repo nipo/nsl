@@ -198,6 +198,19 @@ def _gate(port: Port, decouple: str, in_i: str, in_o: str, out_o: str, out_i: st
             f"    port map (\n{_map(pairs, '      ')});\n")
 
 
+def _signal_gate(port: Port, decouple: str, value: str) -> str:
+    """Output of the module, undefined while reconfigured: 0 then"""
+    if port.kind == "std_ulogic":
+        rest, pairs = '"0"', [("value_i(0)", value), ("value_o(0)", f"{port.name}_o")]
+    else:
+        rest = f"({port.width - 1} downto 0 => '0')"
+        pairs = [("value_i", value), ("value_o", f"{port.name}_o")]
+    pairs.insert(0, ("decouple_i", decouple))
+    return (f"  {port.name}_gate : nsl_isolation.decoupler.signal_decoupler\n"
+            f"    generic map (rest_c => {rest})\n"
+            f"    port map (\n{_map(pairs, '      ')});\n")
+
+
 _CONTROL_PORTS = [
     ("clock_i", "in", "std_ulogic"),
     ("reset_n_i", "in", "std_ulogic"),
@@ -429,10 +442,7 @@ def _partition(interface: Interface, header: str) -> str:
                 value = (f"{port.name}_s" if port.kind == "std_ulogic"
                          else f"std_ulogic_vector({port.name}_s)")
                 if isolated:
-                    zero = "'0'" if port.kind == "std_ulogic" else "(others => '0')"
-                    body.append(f"  -- Undefined while reconfigured\n"
-                                f"  {port.name}_o <= {value} when decoupled_s = '0' "
-                                f"else {zero};\n")
+                    body.append(_signal_gate(port, "decoupled_s", value))
                 else:
                     body.append(f"  {port.name}_o <= {value};\n")
 
