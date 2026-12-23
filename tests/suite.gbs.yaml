@@ -1088,3 +1088,6 @@ projects:
   - name: pcapng_ring_writer
     path: pcapng/ring_writer
     tags: [ghdl, yavs, simulation]
+  - name: jesd204_coding
+    path: jesd204/coding
+    tags: [ghdl, yavs, simulation]
