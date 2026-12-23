@@ -38,9 +38,16 @@ package lane is
   --   bit 2: code group came with the wrong running disparity
   --   bit 3: running disparity after this code group
   --
-  -- Remaining bits are reserved and driven low. ENCODING_64B66B and
-  -- ENCODING_128B130B would use a few bits per block instead, and
-  -- have no assignment yet. Sized to a byte to keep the carrier
+  -- ENCODING_64B66B, both directions, on the first byte of every
+  -- 8-byte block:
+  --   bit 0: first bit of the sync header on the line
+  --   bit 1: second bit of the sync header on the line
+  -- Bit 0 of every data byte is first on the line. Words are whole
+  -- blocks, not scrambled by the lane, and pcs_aligned tells block
+  -- lock.
+  --
+  -- Remaining bits are reserved and driven low. ENCODING_128B130B
+  -- has no assignment yet. Sized to a byte to keep the carrier
   -- array regular.
   subtype aux_t is std_ulogic_vector(7 downto 0);
   type aux_string is array (natural range <>) of aux_t;
