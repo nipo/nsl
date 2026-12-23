@@ -52,10 +52,18 @@ interface:
     out:  {axi4-stream: out, bytes: 3, last: true}
     irq:  out             # std_ulogic
     mode: in 4            # std_ulogic_vector(3 downto 0)
+    irq_n:  {direction: out, rest: 1}
+    status: {direction: out, width: 8, rest: "10100101"}
 ```
 
-The long form of a port, `{type: std_ulogic_vector, direction: in, width: 4}`,
-works too.
+The map form of a port gives its `direction`, its `width` for a
+`std_ulogic_vector` (`type` may be given too:
+`{type: std_ulogic_vector, direction: in, width: 4}`), and for an output
+its `rest`: what the static design reads on it while the module is
+decoupled, 0 by default. `rest` is a string of bits, most significant
+first, as wide as the port, or a natural number (`rest: 0xA5`). It is an
+error on inputs, which are not gated (the module is in reset), and with
+`control: none`, which has no decoupler.
 
 With library `work`, the default, the units go where the sources of the
 root partitions of a project go: modules can be sources of the project
@@ -133,7 +141,7 @@ all but one (on the entity in `bus` mode, on `<name>_control` otherwise).
 Their register 0x4 reads 0; the platform ID is that of the other one.
 
 While decoupled, streams are cut by `nsl_isolation.decoupler.axi4_stream_decoupler`,
-and plain outputs of the module read 0 through
+and plain outputs of the module read their `rest` value (default 0) through
 `nsl_isolation.decoupler.signal_decoupler`. Plain inputs pass: the module is
 in reset.
 

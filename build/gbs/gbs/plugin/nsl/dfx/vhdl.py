@@ -199,11 +199,13 @@ def _gate(port: Port, decouple: str, in_i: str, in_o: str, out_o: str, out_i: st
 
 
 def _signal_gate(port: Port, decouple: str, value: str) -> str:
-    """Output of the module, undefined while reconfigured: 0 then"""
+    """Output of the module, undefined while reconfigured: its rest value then"""
     if port.kind == "std_ulogic":
-        rest, pairs = '"0"', [("value_i(0)", value), ("value_o(0)", f"{port.name}_o")]
+        rest, pairs = f'"{port.rest or "0"}"', [("value_i(0)", value),
+                                               ("value_o(0)", f"{port.name}_o")]
     else:
-        rest = f"({port.width - 1} downto 0 => '0')"
+        rest = (f'"{port.rest}"' if port.rest is not None
+                else f"({port.width - 1} downto 0 => '0')")
         pairs = [("value_i", value), ("value_o", f"{port.name}_o")]
     pairs.insert(0, ("decouple_i", decouple))
     return (f"  {port.name}_gate : nsl_isolation.decoupler.signal_decoupler\n"

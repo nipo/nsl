@@ -90,6 +90,13 @@ def test_module_defaults_to_entity_name():
      "true or false"),
     (dict(ports={"a": {"type": "axi4-stream", "direction": "in", "bytes": 1,
                        "id": 16, "dest": 16}}), "24 bits"),
+    (dict(ports={"a": {"direction": "in", "rest": 1}}), "'rest' is for outputs"),
+    (dict(ports={"a": {"direction": "out", "width": 4, "rest": 16}}), "16 does not fit in 4"),
+    (dict(ports={"a": {"direction": "out", "width": 4, "rest": "101"}}), "3 bits, the port 4"),
+    (dict(ports={"a": {"direction": "out", "rest": "x"}}), "string of bits"),
+    (dict(ports={"a": {"direction": "out", "rest": -1}}), "does not fit"),
+    (dict(control="none", ports={"a": {"direction": "out", "rest": 1}}),
+     "'rest' needs a decoupler"),
 ])
 def test_parse_errors(changes, message):
     with pytest.raises(InterfaceError, match=message):
@@ -257,6 +264,24 @@ def test_plain_vector_outputs_go_through_the_signal_decoupler():
     assert "mode_gate" not in partition  # inputs: the module is in reset
     none = vhdl.files(interface(vector, control="none"), "x.yaml")
     assert "signal_decoupler" not in none["accel_rp.vhd"]
+
+
+def test_rest_values():
+    ports = ("library: accel\nentity: accel_rp\nports:\n"
+             "  irq_n: {direction: out, rest: 1}\n"
+             "  status: {direction: out, width: 8, rest: \"10100101\"}\n"
+             "  count: {direction: out, width: 4, rest: 0xA}\n"
+             "  done: {direction: out}\n")
+    i = interface(ports)
+    assert [(p.kind, p.width, p.rest) for p in i.ports] == [
+        ("std_ulogic", 0, "1"), ("std_ulogic_vector", 8, "10100101"),
+        ("std_ulogic_vector", 4, "1010"), ("std_ulogic", 0, None)]
+
+    partition = vhdl.files(i, "x.yaml")["accel_rp.vhd"]
+    for name, rest in [("irq_n", '"1"'), ("status", '"10100101"'), ("count", '"1010"'),
+                       ("done", '"0"')]:
+        assert re.search(rf"{name}_gate : nsl_isolation\.decoupler\.signal_decoupler\n"
+                         rf"\s+generic map \(rest_c => {re.escape(rest)}\)", partition), name
 
 
 def test_signal_partition_is_driven_by_its_port():
