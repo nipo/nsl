@@ -8,10 +8,10 @@ use ieee.std_logic_1164.all;
 -- cycle by cycle, and reads its squelch and its elastic buffer.
 --
 -- The GTX and GTH channels of Xilinx have the same ports for it, with
--- the same encodings (UG476, UG576), so one layout can serve the
--- backends of both and one protocol adapter drive either; the GTHE4
--- backend uses it. A lane has this sideband when its configuration
--- says so (lane.config_t.pipe_sideband).
+-- the same encodings (UG476, UG576), so one layout serves the
+-- backends of both and one protocol adapter drives either. A lane has
+-- this sideband when its configuration says so
+-- (lane.config_t.pipe_sideband).
 --
 -- The vectors of lane.pkg carry it: tx_master_t.control, synchronous
 -- to the transmit clock of the lane, and rx_master_t.status,

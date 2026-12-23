@@ -189,13 +189,13 @@ package lane is
   -- internal to the cluster entity.
   --
   -- The last three fields are for protocols with a PHY Interface
-  -- (PIPE), such as USB 3, and only known to the GTHE4 backend.
+  -- (PIPE), such as USB 3, and only known to the GTXE2 and GTHE4
+  -- backends.
   --
   -- ``spread_spectrum`` tells the far end spreads its clock, 0 to
   -- -5000 ppm of its nominal rate: the receiver has to track it.
-  -- GTHE4 sets its clock recovery and its elastic buffer for it, and
-  -- narrows its internal receive path for the buffer to follow such
-  -- an offset.
+  -- GTXE2 does on every 8b/10b lane. GTHE4 also narrows its internal
+  -- receive path, for its elastic buffer to follow such an offset.
   --
   -- ``pipe_sideband`` gives the lane the run time controls and the
   -- statuses of nsl_transceiver.transceiver_sideband, through the
@@ -204,7 +204,8 @@ package lane is
   -- the control vector alone, whatever the adapter drives there.
   --
   -- ``receiver_detect`` lets the transmitter look for a receiver at
-  -- the far end of the line, on request of the sideband.
+  -- the far end of the line, on request of the sideband, which the
+  -- lane needs for it.
   type config_t is
   record
     enabled : boolean;

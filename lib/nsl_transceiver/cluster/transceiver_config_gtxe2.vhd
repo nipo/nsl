@@ -48,6 +48,30 @@ package transceiver_config_gtxe2 is
   -- RXCDR_CFG for an output divider, UG476 table 4-15.
   function rxcdr_cfg(d : natural) return bit_vector;
 
+  -- RXCDR_CFG for a receiver tracking a far end that spreads its
+  -- clock (SSC, 33 kHz triangular down to -5000 ppm), UG476 table
+  -- 4-18. The table gives a divider of 1 up to 6.6 Gb/s, but a
+  -- divider of 2 only from 1.5 to 3 Gb/s. The divider 2 value is
+  -- also used above 3 Gb/s: at 5 Gb/s, USB 3 Gen 1, it tracks a host
+  -- that spreads its clock. The setting can be changed at run time
+  -- through the lane DRP (RXCDR_CFG, addresses 0x0a8 to 0x0ac).
+  function rxcdr_cfg_ssc(d : natural) return bit_vector;
+
+  -- TXDIFFCTRL giving the swing the closest to swing_mv, in mV peak
+  -- to peak differential, UG476 table 3-30.
+  function txdiffctrl(swing_mv : natural) return std_ulogic_vector;
+
+  -- TXPOSTCURSOR giving the post-cursor emphasis the closest to
+  -- emphasis_db, UG476 table 3-30.
+  function txpostcursor(emphasis_db : natural) return std_ulogic_vector;
+
+  -- CLK_COR_SEQ_1_<index+1> for byte index of the clock-correction
+  -- sequence of sync, matched after the 8b/10b decoder: bit 8 tells
+  -- a control symbol, UG476 figure 4-51. Bytes past the sequence,
+  -- and every byte when the sequence is empty, get the value UG476
+  -- asks for while clock correction is disabled (table 4-44).
+  function clk_cor_seq(sync : sync_t; index : natural) return bit_vector;
+
   -- RX_CLK25_DIV / TX_CLK25_DIV: the reference clock divided down to
   -- 25 MHz or less.
   function clk25_div(ref_clock_mhz : natural) return natural;
@@ -62,6 +86,46 @@ package transceiver_config_gtxe2 is
 
   -- QPLLREFCLKSEL for a target clock identifier.
   function qpll_refclk_sel(id : integer) return std_logic_vector;
+
+  -- Bits of the sideband, those of nsl_transceiver.transceiver_sideband,
+  -- which documents them. Kept under this package for the adapters
+  -- that use it.
+  constant sideband_tx_elec_idle_c : natural
+    := nsl_transceiver.transceiver_sideband.sideband_tx_elec_idle_c;
+  constant sideband_tx_detect_rx_c : natural
+    := nsl_transceiver.transceiver_sideband.sideband_tx_detect_rx_c;
+  constant sideband_power_down_lsb_c : natural
+    := nsl_transceiver.transceiver_sideband.sideband_power_down_lsb_c;
+  constant sideband_rx_polarity_c : natural
+    := nsl_transceiver.transceiver_sideband.sideband_rx_polarity_c;
+  constant sideband_loopback_lsb_c : natural
+    := nsl_transceiver.transceiver_sideband.sideband_loopback_lsb_c;
+  constant sideband_tx_bypass_lsb_c : natural
+    := nsl_transceiver.transceiver_sideband.sideband_tx_bypass_lsb_c;
+  constant sideband_tx_postcursor_override_c : natural
+    := nsl_transceiver.transceiver_sideband.sideband_tx_postcursor_override_c;
+  constant sideband_tx_postcursor_lsb_c : natural
+    := nsl_transceiver.transceiver_sideband.sideband_tx_postcursor_lsb_c;
+  constant sideband_rx_buf_reset_c : natural
+    := nsl_transceiver.transceiver_sideband.sideband_rx_buf_reset_c;
+  constant sideband_rx_reset_c : natural
+    := nsl_transceiver.transceiver_sideband.sideband_rx_reset_c;
+  constant sideband_phy_status_c : natural
+    := nsl_transceiver.transceiver_sideband.sideband_phy_status_c;
+  constant sideband_rx_status_lsb_c : natural
+    := nsl_transceiver.transceiver_sideband.sideband_rx_status_lsb_c;
+  constant sideband_rx_valid_c : natural
+    := nsl_transceiver.transceiver_sideband.sideband_rx_valid_c;
+  constant sideband_rx_buf_status_lsb_c : natural
+    := nsl_transceiver.transceiver_sideband.sideband_rx_buf_status_lsb_c;
+  constant sideband_clk_cor_cnt_lsb_c : natural
+    := nsl_transceiver.transceiver_sideband.sideband_clk_cor_cnt_lsb_c;
+  constant sideband_rx_reset_done_c : natural
+    := nsl_transceiver.transceiver_sideband.sideband_rx_reset_done_c;
+  constant sideband_tx_done_c : natural
+    := nsl_transceiver.transceiver_sideband.sideband_tx_done_c;
+  constant sideband_rx_done_c : natural
+    := nsl_transceiver.transceiver_sideband.sideband_rx_done_c;
 
   -- LOOPBACK port, UG476 table 2-37.
   function loopback_configure(config : loopback_mode_t)
@@ -179,6 +243,69 @@ package body transceiver_config_gtxe2 is
           severity failure;
         return x"03800023FF40200020";
     end case;
+  end function;
+
+  function rxcdr_cfg_ssc(d : natural) return bit_vector
+  is
+  begin
+    case d is
+      when 1 => return x"0380008BFF10200010";
+      when 2 => return x"0380008BFF40200008";
+      when others =>
+        assert false
+          report "transceiver_config_gtxe2: no spread-spectrum receiver CDR"
+          & " setting for an output divider of " & integer'image(d)
+          severity failure;
+        return x"0380008BFF40200008";
+    end case;
+  end function;
+
+  -- Swing of TXDIFFCTRL codes 0 to 15, mV.
+  constant txdiffctrl_mv_c : natural_vector(0 to 15) := (
+    269, 336, 407, 474, 543, 609, 677, 741,
+    807, 866, 924, 973, 1018, 1056, 1092, 1119);
+
+  -- Emphasis of TXPOSTCURSOR codes 0 to 31, hundredths of dB.
+  constant txpostcursor_cdb_c : natural_vector(0 to 31) := (
+    0, 22, 45, 68, 92, 116, 141, 167,
+    194, 221, 250, 279, 310, 341, 374, 408,
+    444, 481, 519, 560, 602, 647, 694, 743,
+    796, 852, 912, 976, 1046, 1121, 1204, 1296);
+
+  function closest(table : natural_vector; target : natural) return natural
+  is
+    variable best : natural := table'low;
+  begin
+    for i in table'range loop
+      if abs(table(i) - target) < abs(table(best) - target) then
+        best := i;
+      end if;
+    end loop;
+    return best;
+  end function;
+
+  function txdiffctrl(swing_mv : natural) return std_ulogic_vector
+  is
+  begin
+    return std_ulogic_vector(to_unsigned(closest(txdiffctrl_mv_c, swing_mv), 4));
+  end function;
+
+  function txpostcursor(emphasis_db : natural) return std_ulogic_vector
+  is
+  begin
+    return std_ulogic_vector(to_unsigned(closest(txpostcursor_cdb_c, emphasis_db * 100), 5));
+  end function;
+
+  function clk_cor_seq(sync : sync_t; index : natural) return bit_vector
+  is
+    variable ret : bit_vector(9 downto 0) := "0100000000";
+  begin
+    if index < sync.clock_correction_byte_count then
+      ret(7 downto 0) := to_bitvector(std_ulogic_vector(sync.clock_correction_pattern(index)));
+      ret(8) := to_bit(sync.clock_correction_k(index));
+      ret(9) := '0';
+    end if;
+    return ret;
   end function;
 
   function clk25_div(ref_clock_mhz : natural) return natural

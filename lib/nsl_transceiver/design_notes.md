@@ -408,10 +408,10 @@ options, the status bits and the register map.
 * The transmit clock comes from the programmable divider of the
   transmitter and one `BUFG_GT`: no MMCM. A lane with clock correction
   receives on it.
-* `pipe_sideband` gives a lane all the controls and statuses of
-  `transceiver_sideband`, the reset of the receiver, its termination
-  and the hold of its clock recovery included. `receiver_detect` adds
-  the detection of a receiver. UG576
+* `pipe_sideband` gives a lane the controls and statuses of
+  `transceiver_sideband`, those of the GTXE2 backend, and three more:
+  the reset of the receiver, its termination and the hold of its clock
+  recovery. `receiver_detect` adds the detection of a receiver. UG576
   describes it for PCI Express, but the PCI Express mode
   (`PCS_PCIE_EN`) stays off: with it the decoder gives EDB for every
   code group it rejects instead of the ten bits received, and the USB 3
@@ -429,9 +429,7 @@ options, the status bits and the register map.
   0x61, bits 1:0) through the dynamic reconfiguration port, sharing it
   with the configuration bus.
 * The out of band detector runs on the stable clock divided to
-  6.67 MHz at most: it needs transitions in every period of its clock
-  (UG576 equation 4-1), and the half periods of the USB 3.0 LFPS go
-  up to 50 ns.
+  6.67 MHz at most, like that of the GTXE2 backend.
 
 Two choices need an explanation:
 
@@ -463,21 +461,49 @@ passes timing in an XCAU15P-2. It has not run on a board yet.
 ## GTXE2 backend
 This wraps one `GTXE2_COMMON` and one `GTXE2_CHANNEL` per lane, on the
 series 7 parts that have GTX quads (Kintex-7, Zynq-7000 from the 7030
-up). It is meant for exploring a link rather than for carrying a
-protocol, and is scoped accordingly:
+up). It started as a backend for exploring a link, and now also
+carries 8b/10b protocols with an independent clock on each end, USB
+3 Gen 1 first:
 
 * Lanes run from the quad PLL only, at one line rate, with an output
   divider of 1 or 2: the receiver CDR setting depends on the divider,
   and the backend only has the vendor's values for those two.
 * Lanes carry `ENCODING_PRBS`, from the channel's own generator and
-  checker (orders 7, 15, 23 and 31), or `ENCODING_RAW` 32-bit words,
-  `data_byte_count` 4.
+  checker (orders 7, 15, 23 and 31), `ENCODING_RAW` 32-bit words, or
+  `ENCODING_8B10B` words through the channel's codec, `data_byte_count`
+  4. An 8b/10b lane aligns on one comma byte (K28.1, K28.5 or K28.7,
+  the channel matching the seven comma bits they share), takes no idle
+  pattern (the channel takes a word every cycle), and gets the
+  receiver CDR setting for a far end with spread-spectrum clocking
+  (UG476 table 4-18; the divider 2 row is listed up to 3 Gb/s only,
+  and is used at 5 Gb/s too, where USB 3 Gen 1 runs with it).
 * The transceiver attributes are those the vendor's IBERT example
   design sets for such rates, generated from it rather than from the
   transceiver wizard.
-* Each lane presents its transmit clock (its `TXOUTCLK`) and its
-  receive clock (its recovered `RXOUTCLK`), two global buffers per lane,
-  so the far end needs no relation to the local reference.
+* A lane without a clock-correction sequence presents its transmit
+  clock (its `TXOUTCLK`) and its receive clock (its recovered
+  `RXOUTCLK`), two global buffers, so the far end needs no relation to
+  the local reference. An 8b/10b lane with one receives on its
+  transmit clock: `CLK_COR_SEQ_1_*` come from the pattern and its K
+  flags, the elastic buffer runs in its full address mode and adds or
+  removes the sequence, and the lane presents its transmit clock as
+  its receive clock.
+* An 8b/10b lane takes a PIPE-like sideband in `tx_m.control`
+  (electrical idle, power down, polarity, loopback, per-byte 8b/10b
+  bypass, post-cursor override, elastic buffer reset, reset of the
+  receiver) and reports in `rx_m.status` (PHYSTATUS, RXSTATUS,
+  RXVALID, buffer status, clock correction count, reset done). The
+  termination and the clock recovery hold of the receiver are not
+  there. `receiver_detect` adds the detection of a receiver
+  (TXDETECTRX in P1, the answer in RXSTATUS with PHYSTATUS). UG476
+  describes it for PCI Express, but the PCI Express mode
+  (`PCS_PCIE_EN`) stays off, as in the GTHE4 backend: it would also
+  change the decoder and the use of TXCHARDISPMODE, which carries two
+  bits of each bypassed code group. Its out of band detector is on and
+  `rx_m.elec_idle` is the squelch. The detector runs on CLKRSVD[0], the
+  stable clock divided to 6.67 MHz at most: UG476 equation 4-1 asks for
+  it with the 50 ns half periods of the USB 3.0 LFPS, and the reference
+  clock of the PLL is too fast. The layout is in the architecture.
 
 The configuration bus carries the DRP of every channel and of the
 common block, and registers for the channel ports a link is explored
@@ -488,9 +514,11 @@ CDR hold and eye scan reset; and status: reset done, quad PLL lock,
 buffer status, monitor output. A DRP access holds the bus until the
 port answers. The map is documented in the architecture.
 
-`analog_t` reaches no primitive input here either: the transmit driver
-starts at the vendor defaults and is set through the configuration
-bus.
+The transmit driver starts at the swing and post-cursor emphasis the
+closest to `analog_t.tx_swing_mv` and `tx_preemphasis_db`, at the
+vendor defaults where they are 0, and is set through the
+configuration bus from there. The rest of `analog_t` reaches no
+primitive input.
 
 
 `cuff_adapter` bridges `nsl_cuff.protocol.cuff_code_vector` (10-bit
@@ -550,7 +578,6 @@ Functional gaps, roughly in dependency order:
    written as literals, and the literals are the 1000BASE-X ordered
    sets (K28.5 then D16.2 or D21.5). Any lane that is not SGMII will
    align and rate-match on the wrong patterns while `is_valid()`
-   accepts its configuration. The GTHE4 backend takes
-   `CLK_COR_SEQ_1_*` from the pattern and its K flags, and rejects a
-   comma or an idle pattern it cannot honour. The GTXE2 one carries
-   no 8b/10b lane.
+   accepts its configuration. The GTXE2 and GTHE4 backends take
+   `CLK_COR_SEQ_1_*` from the pattern and its K flags, and reject a
+   comma or an idle pattern they cannot honour.
