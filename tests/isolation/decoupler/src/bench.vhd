@@ -80,6 +80,12 @@ architecture beh of decoupler_bench is
 
   signal cuts_done_s : boolean := false;
 
+  -- Plain signals out of the region: they change on every cycle, reset
+  -- or not, as junk would. Rest values: given ascending, mixed bits.
+  constant flags_rest_c : std_ulogic_vector(0 to 3) := "0110";
+  signal region_flags_s, flags_s : std_ulogic_vector(3 downto 0);
+  signal region_irq_n_s, irq_n_s : std_ulogic;
+
 begin
 
   reset_and_cuts: process
@@ -247,6 +253,14 @@ begin
 
     assert_equal("no ready: valid", no_ready_out_s.m.valid, not decoupled_s, failure);
 
+    if decoupled_s = '1' then
+      assert_equal("flags at rest", flags_s, std_ulogic_vector'("0110"), failure);
+      assert_equal("irq_n at rest", irq_n_s, '1', failure);
+    else
+      assert_equal("flags passed", flags_s, region_flags_s, failure);
+      assert_equal("irq_n passed", irq_n_s, region_irq_n_s, failure);
+    end if;
+
     -- Durations
     if region_reset_n_s = '0' then
       reset_cycles := reset_cycles + 1;
@@ -349,5 +363,35 @@ begin
   region_in_s.s <= slice_in_s.s when region_reset_n_s = '1' else accept(cfg_c, true);
   region_out_s.m <= slice_out_s.m when region_reset_n_s = '1'
                     else transfer(cfg_c, beat(0), force_last => true, last => true);
+
+  region_signals: process(clock_i) is
+    variable count : unsigned(4 downto 0) := (others => '0');
+  begin
+    if rising_edge(clock_i) then
+      count := count + 1;
+    end if;
+    region_flags_s <= std_ulogic_vector(count(3 downto 0));
+    region_irq_n_s <= count(4);
+  end process;
+
+  flags_gate: nsl_isolation.decoupler.signal_decoupler
+    generic map(
+      rest_c => flags_rest_c
+      )
+    port map(
+      decouple_i => decoupled_s,
+      value_i => region_flags_s,
+      value_o => flags_s
+      );
+
+  irq_gate: nsl_isolation.decoupler.signal_decoupler
+    generic map(
+      rest_c => "1"
+      )
+    port map(
+      decouple_i => decoupled_s,
+      value_i(0) => region_irq_n_s,
+      value_o(0) => irq_n_s
+      );
 
 end architecture;

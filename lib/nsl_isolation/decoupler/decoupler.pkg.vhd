@@ -44,6 +44,34 @@ package decoupler is
       );
   end component;
 
+  -- Gate for plain signals leaving the region, such as an interrupt,
+  -- a status or a result.
+  --
+  -- While decouple_i is '1', value_o is rest_c, whatever the region
+  -- drives. Otherwise, value_o is value_i. rest_c sets the width and
+  -- the value of each bit while decoupled: give the inactive level of
+  -- every signal, '1' for an active-low one. For a std_ulogic, map
+  -- value_i(0) and value_o(0).
+  --
+  -- This is purely combinational, like axi4_stream_decoupler, with
+  -- decouple_i from a register in the clock domain of the signals. If
+  -- value_o goes to edge detection or to another clock domain, register
+  -- it there.
+  --
+  -- Signals entering the region need no gate: the region is in reset
+  -- while decoupled.
+  component signal_decoupler is
+    generic(
+      rest_c : std_ulogic_vector
+      );
+    port(
+      decouple_i : in std_ulogic;
+
+      value_i : in std_ulogic_vector(rest_c'length - 1 downto 0);
+      value_o : out std_ulogic_vector(rest_c'length - 1 downto 0)
+      );
+  end component;
+
   -- Orders decoupling and reset of a region.
   --
   -- When decouple_i is asserted, on next clock edge, decoupled_o is

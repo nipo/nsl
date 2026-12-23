@@ -14,6 +14,10 @@ disturbing its neighbours in the meantime.
   AXI4-Stream interface, in either direction. While decoupled,
   neither side sees any handshake from the other.
 
+* :vhdl:component:`nsl_isolation.decoupler.signal_decoupler` gates plain
+  signals leaving the region: while decoupled, they take their rest
+  value.
+
 A region with one input and one output stream uses one sequencer and
 two gates::
 
