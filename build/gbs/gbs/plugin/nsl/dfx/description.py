@@ -16,9 +16,16 @@ read here::
         out:  {axi4-stream: out, bytes: 3, last: true}
         irq:  out                   # std_ulogic
         mode: in 4                  # std_ulogic_vector(3 downto 0)
+        irq_n:  {direction: out, rest: 1}
+        status: {direction: out, width: 8, rest: "10100101"}
 
-Directions are seen from the module. The long form of a port,
-``{type: std_ulogic_vector, direction: in, width: 4}``, works too.
+Directions are seen from the module. The map form of a port gives its
+direction, its width for a std_ulogic_vector (``type`` may be given,
+``{type: std_ulogic_vector, direction: in, width: 4}``) and, for an
+output, its ``rest``: the value it reads while the module is decoupled,
+0 by default. ``rest`` is a string of bits, most significant first, as
+wide as the port, or a natural number. Inputs are not gated (the module
+is in reset), and with ``control: none`` nothing is: no ``rest`` there.
 
 Library work, the default, is that of the root partitions of a project:
 modules may then be sources of the project rather than of a library.
@@ -149,12 +156,15 @@ class Port:
         direction: in or out, seen from the module
         width: Width of a std_ulogic_vector
         stream: Options of an axi4-stream
+        rest: Value of an output while the module is decoupled, as bits
+            most significant first, None for all zeros
     """
     name: str
     kind: str
     direction: str
     width: int = 0
     stream: Optional[Stream] = None
+    rest: Optional[str] = None
 
     KINDS = ("axi4-stream", "std_ulogic", "std_ulogic_vector")
 
@@ -178,7 +188,26 @@ class Port:
                                      f"without 'type' nor 'direction'")
             data = dict(data)
             return {"type": "axi4-stream", "direction": data.pop("axi4-stream"), **data}
+        if isinstance(data, dict) and "type" not in data:
+            return {"type": "std_ulogic_vector" if "width" in data else "std_ulogic", **data}
         return data
+
+    @staticmethod
+    def _rest(where: str, value: Any, width: int) -> str:
+        """Bits of a rest value, most significant first"""
+        if isinstance(value, bool):
+            value = int(value)
+        if isinstance(value, int):
+            if not 0 <= value < 2 ** width:
+                raise InterfaceError(f"{where}: 'rest' {value} does not fit in {width} bits")
+            return format(value, f"0{width}b")
+        if isinstance(value, str) and re.fullmatch(r"[01]+", value):
+            if len(value) != width:
+                raise InterfaceError(f"{where}: 'rest' {value!r} has {len(value)} bits, "
+                                     f"the port {width}")
+            return value
+        raise InterfaceError(f"{where}: 'rest' must be a string of bits, such as "
+                             f"{'1' * width!r}, or a natural number")
 
     @classmethod
     def parse(cls, name: Any, data: Any) -> "Port":
@@ -198,8 +227,8 @@ class Port:
                                  f"seen from the module")
         known = {"type", "direction"} | {
             "axi4-stream": set(Stream.__dataclass_fields__),
-            "std_ulogic": set(),
-            "std_ulogic_vector": {"width"},
+            "std_ulogic": {"rest"},
+            "std_ulogic_vector": {"width", "rest"},
         }[kind]
         unknown = set(data) - known
         if unknown:
@@ -207,14 +236,19 @@ class Port:
                                  f"{', '.join(sorted(map(str, unknown)))}")
         if kind == "axi4-stream":
             return cls(name, kind, direction, stream=Stream.parse(where, data))
+        width = 0
         if kind == "std_ulogic_vector":
             if "width" not in data:
                 raise InterfaceError(f"{where}: missing 'width'")
             width = _natural(where, data, "width", 0, 4096)
             if not width:
                 raise InterfaceError(f"{where}: 'width' must be positive")
-            return cls(name, kind, direction, width=width)
-        return cls(name, kind, direction)
+        rest = None
+        if "rest" in data:
+            if direction != "out":
+                raise InterfaceError(f"{where}: 'rest' is for outputs, inputs are not gated")
+            rest = cls._rest(where, data["rest"], width or 1)
+        return cls(name, kind, direction, width=width, rest=rest)
 
 
 @dataclass(frozen=True)
@@ -295,6 +329,11 @@ class Interface:
         interface = cls(library, entity, module,
                         tuple(Port.parse(name, p) for name, p in ports.items()),
                         entity_library, name, control, clock, reset)
+        if control == "none":
+            for port in interface.ports:
+                if port.rest is not None:
+                    raise InterfaceError(f"port {port.name!r}: 'rest' needs a decoupler, "
+                                         f"there is none with control none")
         names = [n for n, _, _ in interface.entity_ports()]
         clashes = sorted({n for n in names if names.count(n) > 1})
         if clashes:
