@@ -183,9 +183,6 @@ projects:
   - name: amba_axi4_stream_widener
     path: amba/axi4_stream_widener
     tags: [ghdl, yavs, simulation]
-  - name: amba_decoupler
-    path: amba/decoupler
-    tags: [ghdl, simulation]
   - name: amba_stream_packer
     path: amba/stream_packer
     tags: [ghdl, yavs, simulation]
@@ -1094,6 +1091,9 @@ projects:
   - name: avtp_recorder
     path: avtp/recorder
     tags: [ghdl, yavs, simulation]
+  - name: isolation_decoupler
+    path: isolation/decoupler
+    tags: [ghdl, simulation]
   - name: pcapng_ring_writer
     path: pcapng/ring_writer
     tags: [ghdl, yavs, simulation]

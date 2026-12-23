@@ -20,7 +20,7 @@ use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 use ieee.math_real.all;
 
-library nsl_amba, nsl_data, nsl_simulation;
+library nsl_amba, nsl_data, nsl_simulation, nsl_isolation;
 use nsl_amba.axi4_stream.all;
 use nsl_data.endian.all;
 use nsl_simulation.assertions.all;
@@ -280,7 +280,7 @@ begin
     end if;
   end process;
 
-  sequencer: nsl_amba.decoupler.decoupler_sequencer
+  sequencer: nsl_isolation.decoupler.decoupler_sequencer
     generic map(
       cycle_count_c => cycle_count_c
       )
@@ -292,7 +292,7 @@ begin
       region_reset_n_o => region_reset_n_s
       );
 
-  in_gate: nsl_amba.decoupler.axi4_stream_decoupler
+  in_gate: nsl_isolation.decoupler.axi4_stream_decoupler
     generic map(
       config_c => cfg_c
       )
@@ -304,7 +304,7 @@ begin
       out_i => region_in_s.s
       );
 
-  out_gate: nsl_amba.decoupler.axi4_stream_decoupler
+  out_gate: nsl_isolation.decoupler.axi4_stream_decoupler
     generic map(
       config_c => cfg_c
       )
@@ -319,7 +319,7 @@ begin
   no_ready_in_s.m <= transfer(no_ready_cfg_c, bytes => to_le(unsigned'(x"cafe")));
   no_ready_out_s.s <= accept(no_ready_cfg_c, true);
 
-  no_ready_gate: nsl_amba.decoupler.axi4_stream_decoupler
+  no_ready_gate: nsl_isolation.decoupler.axi4_stream_decoupler
     generic map(
       config_c => no_ready_cfg_c
       )

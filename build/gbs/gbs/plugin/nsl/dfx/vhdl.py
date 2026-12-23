@@ -24,7 +24,7 @@ All but the last go in the library of the modules, the last one may go
 in another (see description).
 
 The logic is that of NSL components, instantiated rather than copied:
-nsl_amba.decoupler, nsl_amba.packer, nsl_amba.axi4_mm and
+nsl_isolation.decoupler, nsl_amba.packer, nsl_amba.axi4_mm and
 nsl_xilinx.usr_access. Whatever version of them the project loads is
 the one built.
 
@@ -62,7 +62,7 @@ DEPENDENCIES = {
     "pkg": {"nsl_amba.axi4_stream", "nsl_amba.axi4_mm"},
     "control": {"nsl_amba.axi4_mm", "nsl_xilinx.usr_access"},
     "rm": {"nsl_amba.axi4_stream", "nsl_amba.packer"},
-    "partition": {"nsl_amba.axi4_stream", "nsl_amba.decoupler", "nsl_amba.packer"},
+    "partition": {"nsl_amba.axi4_stream", "nsl_isolation.decoupler", "nsl_amba.packer"},
 }
 
 
@@ -193,7 +193,7 @@ def _gate(port: Port, decouple: str, in_i: str, in_o: str, out_o: str, out_i: st
           prefix: str = "") -> str:
     pairs = [("decouple_i", decouple), ("in_i", in_i), ("in_o", in_o),
              ("out_o", out_o), ("out_i", out_i)]
-    return (f"  {port.name}_gate : nsl_amba.decoupler.axi4_stream_decoupler\n"
+    return (f"  {port.name}_gate : nsl_isolation.decoupler.axi4_stream_decoupler\n"
             f"    generic map (config_c => {prefix}{_config(port)})\n"
             f"    port map (\n{_map(pairs, '      ')});\n")
 
@@ -460,7 +460,7 @@ def _partition(interface: Interface, header: str) -> str:
             isolation += "  decouple_s <= decouple_i;\n\n"
         isolation += f"""  -- The module is held in reset while decoupled, so across
   -- reconfiguration
-  sequencer : nsl_amba.decoupler.decoupler_sequencer
+  sequencer : nsl_isolation.decoupler.decoupler_sequencer
     port map (
       clock_i          => {clock},
       reset_n_i        => {reset},
@@ -473,10 +473,11 @@ def _partition(interface: Interface, header: str) -> str:
 """
 
     library = interface.library
+    nsl = "nsl_amba, nsl_isolation" if isolated else "nsl_amba"
     if interface.entity_library != library:
-        libraries = f"library nsl_amba, {library};\nuse {library}.all;\n"
+        libraries = f"library {nsl}, {library};\nuse {library}.all;\n"
     else:
-        libraries = f"library nsl_amba, {library};\n"
+        libraries = f"library {nsl}, {library};\n"
 
     description = {
         "bus": (f"-- Static side of reconfigurable partition {e}: control registers on\n"

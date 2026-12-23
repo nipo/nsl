@@ -5,12 +5,12 @@ When a region of the design is dynamically reconfigured, its outputs
 take arbitrary values and its state is lost. Decouplers keep it from
 disturbing its neighbours in the meantime.
 
-* :vhdl:component:`nsl_amba.decoupler.decoupler_sequencer` handles the
+* :vhdl:component:`nsl_isolation.decoupler.decoupler_sequencer` handles the
   region as a whole. From a decoupling request, it gates interfaces
   and puts the region in reset. Once request is withdrawn, it first
   releases the reset, then opens the gates.
 
-* :vhdl:component:`nsl_amba.decoupler.axi4_stream_decoupler` gates one
+* :vhdl:component:`nsl_isolation.decoupler.axi4_stream_decoupler` gates one
   AXI4-Stream interface, in either direction. While decoupled,
   neither side sees any handshake from the other.
 
