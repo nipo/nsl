@@ -20,6 +20,7 @@ backend-agnostic implementations.
    nsl_data/index
    nsl_pcapng/index
    nsl_clocking/index
+   nsl_isolation/index
    nsl_io/index
    nsl_hwconfig/index
    nsl_color/index

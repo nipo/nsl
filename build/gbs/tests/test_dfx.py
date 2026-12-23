@@ -137,7 +137,7 @@ def test_entity_in_another_library():
     assert vhdl.partition_names(i)["rm"] == "accel.cpu_cfu_rm"
     partition = vhdl.files(i, "x.yaml")["cpu_cfu.vhd"]
     # Binds the black box of the library of the modules
-    assert "library nsl_amba, accel;\nuse accel.all;\n" in partition
+    assert "library nsl_amba, nsl_isolation, accel;\nuse accel.all;\n" in partition
     # The components by selected names: the use clause makes the entities
     # of the same names visible
     assert "use accel.cpu_cfu_pkg.all" not in partition
@@ -221,8 +221,8 @@ def test_bus_partition_has_control_and_gates():
     partition = vhdl.files(interface(), "x.yaml")["accel_rp.vhd"]
 
     assert "control : accel.accel_rp_pkg.accel_rp_control\n" in partition
-    for unit in ("nsl_amba.decoupler.decoupler_sequencer",
-                 "nsl_amba.decoupler.axi4_stream_decoupler",
+    for unit in ("nsl_isolation.decoupler.decoupler_sequencer",
+                 "nsl_isolation.decoupler.axi4_stream_decoupler",
                  "nsl_amba.packer.axi4_stream_master_packer",
                  "nsl_amba.packer.axi4_stream_slave_packer"):
         assert f": {unit}\n" in partition

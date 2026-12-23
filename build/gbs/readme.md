@@ -132,11 +132,11 @@ partitions, set generic `platform_id_c` to false on the control registers of
 all but one (on the entity in `bus` mode, on `<name>_control` otherwise).
 Their register 0x4 reads 0; the platform ID is that of the other one.
 
-While decoupled, streams are cut by `nsl_amba.decoupler.axi4_stream_decoupler`,
+While decoupled, streams are cut by `nsl_isolation.decoupler.axi4_stream_decoupler`,
 and outputs of the module read 0.
 
 The generated units instantiate the NSL components of the project
-(`nsl_amba.decoupler`, `nsl_amba.packer`, `nsl_amba.axi4_mm`,
+(`nsl_isolation.decoupler`, `nsl_amba.packer`, `nsl_amba.axi4_mm`,
 `nsl_xilinx.usr_access`) rather than copying them: changing those changes
 what is built.
 
