@@ -381,6 +381,11 @@ package axi4_stream is
                     signal stream_o: out slave_t;
                     variable beat: out master_t);
 
+  -- Sends a whole packet, one beat at a time.
+  --
+  -- If user is cfg.user_width long, every beat carries it. If it is longer,
+  -- it is spread over the beats, leftmost bits first, cfg.user_width bits
+  -- each. Bits it does not cover are zero. It must not exceed the packet.
   procedure packet_send(constant cfg: config_t;
                         signal clock: in std_ulogic;
                         signal stream_i: in slave_t;
@@ -1782,13 +1787,21 @@ package body axi4_stream is
   is
     constant padding_len: integer := (-packet'length) mod cfg.data_width;
     constant padding: byte_string(1 to padding_len) := (others => dontcare_byte_c);
-    constant upadding : std_ulogic_vector(padding_len - 1 downto 0) := (others => '0');
     constant data: byte_string(0 to packet'length+padding_len-1) := packet & padding;
     variable data_strobe: std_ulogic_vector(0 to data'length-1) := (others => '0');
-    variable user_padded : std_ulogic_vector(user'length+padding_len - 1 downto 0) := user & upadding;
+    constant beat_count: natural := data'length / cfg.data_width;
+    constant user_is_stream: boolean := cfg.user_width /= 0 and user'length > cfg.user_width;
+    variable user_stream: std_ulogic_vector(0 to beat_count * cfg.user_width - 1) := (others => '0');
     variable data_keep: std_ulogic_vector(0 to data'length-1) := (others => '0');
     variable index, uindex : natural;
   begin
+    if user_is_stream then
+      assert user'length <= user_stream'length
+        report "User vector is longer than packet"
+        severity failure;
+      user_stream(0 to user'length-1) := user;
+    end if;
+
     if strobe'length /= 0 then
       data_strobe(0 to strobe'length-1) := strobe;
     else
@@ -1806,21 +1819,18 @@ package body axi4_stream is
 
     while index < data'length
     loop
-      if user'length /= 0 then 
+      if user_is_stream then
         send(cfg, clock, stream_i, stream_o,
             bytes => data(index to index + cfg.data_width - 1),
             strobe => data_strobe(index to index + cfg.data_width - 1),
             keep => data_keep(index to index + cfg.data_width - 1),
             id => id,
-            user => user_padded(user_padded'length - uindex - 1 downto user_padded'length - uindex - cfg.data_width ),
+            user => user_stream(uindex to uindex + cfg.user_width - 1),
             dest => dest,
             valid => true,
             last => index >= data'length - cfg.data_width);
 
-        -- case user is a stream
-        if uindex < user_padded'length and user_padded'length > cfg.user_width then
-          uindex := uindex + cfg.data_width;
-        end if;
+        uindex := uindex + cfg.user_width;
       else
         send(cfg, clock, stream_i, stream_o,
             bytes => data(index to index + cfg.data_width - 1),

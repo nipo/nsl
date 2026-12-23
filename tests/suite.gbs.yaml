@@ -149,6 +149,9 @@ projects:
   - name: amba_axi4_stream_mux_framer
     path: amba/axi4_stream_mux_framer
     tags: [ghdl, yavs, simulation]
+  - name: amba_axi4_stream_packet_user
+    path: amba/axi4_stream_packet_user
+    tags: [ghdl, yavs, simulation]
   - name: amba_axi4_stream_tcp_framed_gateway
     path: amba/axi4_stream_tcp_framed_gateway
     tags: [ghdl, yavs, simulation]
