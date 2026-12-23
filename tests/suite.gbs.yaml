@@ -931,6 +931,9 @@ projects:
   - name: tmds
     path: tmds
     tags: [ghdl, yavs, simulation]
+  - name: transceiver_block_66b
+    path: transceiver/block_66b
+    tags: [ghdl, yavs, simulation]
   - name: transceiver_cluster_model
     path: transceiver/cluster_model
     tags: [ghdl, yavs, simulation]
