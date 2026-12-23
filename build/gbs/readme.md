@@ -133,7 +133,9 @@ all but one (on the entity in `bus` mode, on `<name>_control` otherwise).
 Their register 0x4 reads 0; the platform ID is that of the other one.
 
 While decoupled, streams are cut by `nsl_isolation.decoupler.axi4_stream_decoupler`,
-and outputs of the module read 0.
+and plain outputs of the module read 0 through
+`nsl_isolation.decoupler.signal_decoupler`. Plain inputs pass: the module is
+in reset.
 
 The generated units instantiate the NSL components of the project
 (`nsl_isolation.decoupler`, `nsl_amba.packer`, `nsl_amba.axi4_mm`,

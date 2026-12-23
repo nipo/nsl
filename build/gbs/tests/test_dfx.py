@@ -239,7 +239,24 @@ def test_bus_partition_streams_go_through_the_decoupler():
     assert re.search(r"out_gate .*in_i\s+=> out_rm_s\.m,.*out_o\s+=> out_o,", partition, re.S)
     assert "in_tready  => in_tready_s" in partition
     assert "out_tready" not in partition  # no ready on that stream
-    assert "irq_o <= irq_s when decoupled_s = '0' else '0';" in partition
+    assert re.search(r"irq_gate : nsl_isolation\.decoupler\.signal_decoupler\n"
+                     r"\s+generic map \(rest_c => \"0\"\)\n"
+                     r".*decouple_i\s+=> decoupled_s,"
+                     r".*value_i\(0\)\s+=> irq_s,"
+                     r".*value_o\(0\)\s+=> irq_o\)", partition, re.S)
+
+
+def test_plain_vector_outputs_go_through_the_signal_decoupler():
+    vector = "library: accel\nentity: accel_rp\nports: {status: out 4, mode: in 2}\n"
+    partition = vhdl.files(interface(vector), "x.yaml")["accel_rp.vhd"]
+
+    assert re.search(r"status_gate : nsl_isolation\.decoupler\.signal_decoupler\n"
+                     r"\s+generic map \(rest_c => \(3 downto 0 => '0'\)\)\n"
+                     r".*value_i\s+=> std_ulogic_vector\(status_s\),"
+                     r".*value_o\s+=> status_o\)", partition, re.S)
+    assert "mode_gate" not in partition  # inputs: the module is in reset
+    none = vhdl.files(interface(vector, control="none"), "x.yaml")
+    assert "signal_decoupler" not in none["accel_rp.vhd"]
 
 
 def test_signal_partition_is_driven_by_its_port():
