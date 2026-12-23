@@ -1,1 +1,2 @@
 packages += jesd204
+packages += coding
