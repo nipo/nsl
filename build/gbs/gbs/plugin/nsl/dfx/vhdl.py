@@ -193,16 +193,20 @@ def _packer(label: str, kind: str, port: Port, flat: str,
 
 def _gate(port: Port, index: int, clock: str, reset: str,
           in_i: str, in_o: str, out_o: str, out_i: str, prefix: str = "") -> str:
-    """Stream gate, closing at packet boundaries; index is its bit of closed_s"""
-    pairs = [("clock_i", clock), ("reset_n_i", reset),
-             ("decouple_i", "gate_decouple_s"), ("force_i", "gate_force_s"),
-             ("closed_o", f"closed_s({index})"), ("truncated_o", "open"),
-             ("in_i", in_i), ("in_o", in_o), ("out_o", out_o), ("out_i", out_i)]
-    from_region = "true" if port.direction == "out" else "false"
+    """Stream gate, closing at packet boundaries. Inputs of the module close
+    first (closed_in_s), outputs then (closed_out_s); index is its bit there."""
+    side = "in" if port.direction == "in" else "out"
+    pairs = [("clock_i", clock), ("reset_n_i", reset)]
+    if side == "out":
+        # Upstream is the module: in reset, it starts again between packets
+        pairs.append(("upstream_reset_n_i", "rm_reset_n_s"))
+    pairs += [("decouple_i", f"decouple_{side}_s"), ("closed_o", f"closed_{side}_s({index})"),
+              ("in_i", in_i), ("in_o", in_o), ("out_o", out_o), ("out_i", out_i)]
+    policy = "STREAM_HOLD" if port.stream.decoupled == "hold" else "STREAM_DROP"
     return (f"  {port.name}_gate : nsl_isolation.decoupler.axi4_stream_decoupler\n"
             f"    generic map (\n"
-            f"      config_c         => {prefix}{_config(port)},\n"
-            f"      in_from_region_c => {from_region})\n"
+            f"      config_c => {prefix}{_config(port)},\n"
+            f"      policy_c => nsl_isolation.decoupler.{policy})\n"
             f"    port map (\n{_map(pairs, '      ')});\n")
 
 
@@ -417,7 +421,8 @@ def _partition(interface: Interface, header: str) -> str:
     rm_map = [("clock", clock), ("reset_n", rm_reset)]
     if interface.shutdown:
         rm_map += [("shutdown", "shutdown_s"), ("shutdown_ack", "shutdown_ack_s")]
-    streams = interface.streams
+    inputs = [p for p in interface.streams if p.direction == "in"]
+    outputs = [p for p in interface.streams if p.direction == "out"]
     for port in interface.ports:
         if port.stream is not None:
             signals.append(f"  signal {port.name}_rm_s : nsl_amba.axi4_stream.bus_t;\n")
@@ -429,7 +434,7 @@ def _partition(interface: Interface, header: str) -> str:
             inner_m, inner_s = f"{port.name}_rm_s.m", f"{port.name}_rm_s.s"
             if port.direction == "in":
                 if isolated:
-                    body.append(_gate(port, streams.index(port), clock, reset,
+                    body.append(_gate(port, inputs.index(port), clock, reset,
                                       outer_i, outer_o, inner_m, inner_s, pkg))
                 else:
                     body.append(f"  {inner_m} <= {outer_i};\n  {outer_o} <= {inner_s};\n")
@@ -439,7 +444,7 @@ def _partition(interface: Interface, header: str) -> str:
                 body.append(_packer(f"{port.name}_flat", "slave", port, PARTITION_FLAT,
                                     inner_s, inner_m, pkg))
                 if isolated:
-                    body.append(_gate(port, streams.index(port), clock, reset,
+                    body.append(_gate(port, outputs.index(port), clock, reset,
                                       inner_m, inner_s, outer_o, outer_i, pkg))
                 else:
                     body.append(f"  {outer_o} <= {inner_m};\n  {inner_s} <= {outer_i};\n")
@@ -464,11 +469,12 @@ def _partition(interface: Interface, header: str) -> str:
         sequencer_signals = ("  signal decouple_s      : std_ulogic;\n"
                              "  signal decoupled_s     : std_ulogic;\n"
                              "  signal rm_reset_n_s    : std_logic;\n"
-                             "  signal gate_decouple_s : std_ulogic;\n"
-                             "  signal gate_force_s    : std_ulogic;\n")
-        if streams:
-            sequencer_signals += (f"  signal closed_s        : "
-                                  f"std_ulogic_vector(0 to {len(streams) - 1});\n")
+                             "  signal decouple_in_s   : std_ulogic;\n"
+                             "  signal decouple_out_s  : std_ulogic;\n")
+        for side, ports in (("in", inputs), ("out", outputs)):
+            if ports:
+                sequencer_signals += (f"  signal closed_{side}_s{' ' * (7 - len(side))}: "
+                                      f"std_ulogic_vector(0 to {len(ports) - 1});\n")
         if interface.shutdown:
             sequencer_signals += ("  signal shutdown_s      : std_logic;\n"
                                   "  signal shutdown_ack_s  : std_logic;\n")
@@ -490,8 +496,8 @@ def _partition(interface: Interface, header: str) -> str:
 """
         else:
             isolation += "  decouple_s <= decouple_i;\n\n"
-        generic_map = [("timeout_cycles_c", str(interface.timeout)),
-                       ("closed_count_c", str(len(streams))),
+        generic_map = [("in_count_c", str(len(inputs))),
+                       ("out_count_c", str(len(outputs))),
                        ("ack_count_c", "1" if interface.shutdown else "0")]
         port_map = [("clock_i", clock), ("reset_n_i", reset),
                     ("decouple_i", "decouple_s"), ("decoupled_o", "decoupled_s"),
@@ -499,12 +505,16 @@ def _partition(interface: Interface, header: str) -> str:
                     ("shutdown_o", "shutdown_s" if interface.shutdown else "open")]
         if interface.shutdown:
             port_map.append(("ack_i(0)", "shutdown_ack_s"))
-        port_map += [("decouple_o", "gate_decouple_s"), ("force_o", "gate_force_s")]
-        if streams:
-            port_map.append(("closed_i", "closed_s"))
+        port_map.append(("decouple_in_o", "decouple_in_s"))
+        if inputs:
+            port_map.append(("closed_in_i", "closed_in_s"))
+        port_map.append(("decouple_out_o", "decouple_out_s"))
+        if outputs:
+            port_map.append(("closed_out_i", "closed_out_s"))
         isolation += f"""  -- On request, the sequencer {"asks the module to shut down, then " if interface.shutdown else ""}has the
-  -- stream gates close at packet boundaries, cutting after a timeout,
-  -- then holds the module in reset, so across reconfiguration.
+  -- gates of inputs close at their packet boundaries, then those of
+  -- outputs, then holds the module in reset, so across reconfiguration.
+  -- No timeout: withdrawing the request before decoupled cancels.
   sequencer : nsl_isolation.decoupler.decoupler_sequencer
     generic map (
 {_map(generic_map, '      ')})

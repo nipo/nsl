@@ -11,11 +11,10 @@ read here::
       name: accelerator             # prefix of the other generated units (default: entity)
       module: accel_core            # entity every module implements (default <name>_module)
       control: bus                  # bus (default), signal or none
-      timeout: 65536                # cycles before a forced cut (default 65536)
       shutdown: false               # module acknowledges shutdown (default false)
       ports:
-        in:   {axi4-stream: in, bytes: 3, last: true}
-        out:  {axi4-stream: out, bytes: 3, last: true}
+        in:   {axi4-stream: in, bytes: 3, last: true, decoupled: hold}
+        out:  {axi4-stream: out, bytes: 3, last: true, decoupled: drop}
         irq:  out                   # std_ulogic
         mode: in 4                  # std_ulogic_vector(3 downto 0)
         irq_n:  {direction: out, rest: 1}
@@ -30,16 +29,20 @@ wide as the port, or a natural number. Inputs are not gated (the module
 is in reset), and with ``control: none`` nothing is: no ``rest`` there.
 
 On decoupling, stream gates close at the next packet boundary (after a
-beat with last, or at once between packets). If they are not all closed
-after ``timeout`` cycles, they cut: a packet in flight ends with a
-closing beat (last, no data) to the static design, and the rest of a
-packet from the static design is dropped. ``timeout: 0`` cuts at once.
+beat with last, or at once between packets): gates of inputs first,
+gates of outputs once all inputs are closed. Nothing is ever cut, and
+there is no timeout: software waits for decoupled as long as it likes,
+then withdraws the request to give up. Every stream port says what its
+closed gate does with what comes from upstream, ``decoupled: hold``
+(upstream waits) or ``decoupled: drop`` (whole packets discarded), with
+no default.
 
 With ``shutdown: true``, the module gets ``shutdown_i`` and
 ``shutdown_ack_o``. Once shutdown_i is high, it starts no new packet,
 completes the started ones, then holds shutdown_ack_o high. The gates
-close after the acknowledge, so nothing is lost; the same timeout
-applies. Both keys need a decoupler: not with ``control: none``.
+close after the acknowledge, so nothing is lost. shutdown_i may fall
+again before (cancel): the module goes on. Both keys need a decoupler:
+not with ``control: none``.
 
 Library work, the default, is that of the root partitions of a project:
 modules may then be sources of the project rather than of a library.
@@ -108,6 +111,9 @@ class Stream:
     user: int = 0
     id: int = 0
     dest: int = 0
+    # What the closed gate does with upstream: hold or drop. Required with
+    # a decoupler, see Interface.
+    decoupled: Optional[str] = None
 
     @classmethod
     def parse(cls, where: str, data: dict) -> "Stream":
@@ -122,7 +128,10 @@ class Stream:
             user=_natural(where, data, "user", 0, 32),
             id=_natural(where, data, "id", 0, 24),
             dest=_natural(where, data, "dest", 0, 24),
+            decoupled=data.get("decoupled"),
         )
+        if stream.decoupled not in (None, "hold", "drop"):
+            raise InterfaceError(f"{where}: 'decoupled' must be hold or drop")
         if stream.id + stream.dest > 24:
             raise InterfaceError(f"{where}: id + dest may not exceed 24 bits")
         return stream
@@ -284,7 +293,6 @@ class Interface:
             none, it has no isolation at all
         clock: Clock port of the entity and of the modules
         reset: Active low reset port of the entity and of the modules
-        timeout: Cycles before stream gates are forced to cut, 0 for at once
         shutdown: Whether the modules have shutdown_i and shutdown_ack_o
     """
     library: str
@@ -296,11 +304,10 @@ class Interface:
     control: str = "bus"
     clock: str = "clock_i"
     reset: str = "reset_n_i"
-    timeout: int = 2**16
     shutdown: bool = False
 
     KEYS = {"library", "entity", "name", "module", "ports", "control", "clock", "reset",
-            "timeout", "shutdown"}
+            "shutdown"}
 
     @classmethod
     def parse(cls, data: Any) -> "Interface":
@@ -346,20 +353,27 @@ class Interface:
         ports = data["ports"]
         if not isinstance(ports, dict) or not ports:
             raise InterfaceError("'ports' must be a non-empty mapping")
-        timeout = _natural("interface", data, "timeout", 2**16, 2**31 - 1)
         shutdown = _flag("interface", data, "shutdown", False)
         interface = cls(library, entity, module,
                         tuple(Port.parse(name, p) for name, p in ports.items()),
-                        entity_library, name, control, clock, reset, timeout, shutdown)
+                        entity_library, name, control, clock, reset, shutdown)
         if control == "none":
-            for key in ("timeout", "shutdown"):
-                if key in data:
-                    raise InterfaceError(f"'{key}' needs a decoupler, there is none "
-                                         f"with control none")
+            if "shutdown" in data:
+                raise InterfaceError("'shutdown' needs a decoupler, there is none "
+                                     "with control none")
             for port in interface.ports:
                 if port.rest is not None:
                     raise InterfaceError(f"port {port.name!r}: 'rest' needs a decoupler, "
                                          f"there is none with control none")
+                if port.stream is not None and port.stream.decoupled is not None:
+                    raise InterfaceError(f"port {port.name!r}: 'decoupled' needs a "
+                                         f"decoupler, there is none with control none")
+        else:
+            for port in interface.streams:
+                if port.stream.decoupled is None:
+                    raise InterfaceError(f"port {port.name!r}: missing 'decoupled': hold "
+                                         f"(the sender waits while decoupled) or drop "
+                                         f"(its packets are discarded, whole)")
         names = [n for n, _, _ in interface.entity_ports()]
         clashes = sorted({n for n in names if names.count(n) > 1})
         if clashes:
