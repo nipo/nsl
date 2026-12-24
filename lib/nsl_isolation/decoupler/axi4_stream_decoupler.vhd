@@ -9,7 +9,8 @@ use nsl_isolation.decoupler.all;
 entity axi4_stream_decoupler is
   generic(
     config_c : config_t;
-    policy_c : stream_policy_t
+    policy_c : stream_policy_t;
+    to_region_c : boolean
     );
   port(
     clock_i : in std_ulogic;
@@ -71,10 +72,14 @@ begin
         if is_valid(config_c, in_i) and is_ready(config_c, out_i) then
           in_packet := not is_last(config_c, in_i);
         end if;
-        if decouple_i = '1' and not in_packet then
-          -- Packet boundary. A first beat waiting to be taken is
-          -- withdrawn: with STREAM_HOLD, its sender keeps it until
-          -- coupled again; with STREAM_DROP, it is the first dropped.
+        -- Packet boundary. A first beat shown and not taken yet is
+        -- withdrawn toward the region only, which is reset next (and
+        -- may refuse new packets once asked to shut down). Toward the
+        -- static side, a beat shown is kept until taken, as AXI wants:
+        -- its packet passes, the gate closes after it.
+        if decouple_i = '1' and not in_packet
+          and (to_region_c
+               or not (is_valid(config_c, in_i) and not is_ready(config_c, out_i))) then
           rin.state <= ST_CLOSED;
         end if;
 

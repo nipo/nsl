@@ -9,7 +9,7 @@ library nsl_amba;
 -- One decoupler_sequencer per region drives one decoupler per
 -- interface crossing the region boundary, and the region reset.
 -- Decouplers close at the boundaries of what crosses them (packets for
--- streams), so that nothing is ever cut. There is no timeout: whoever
+-- streams, transactions for AXI4-MM), so that nothing is ever cut. There is no timeout: whoever
 -- asks for decoupling decides how long to wait, and withdraws the
 -- request to give up.
 package decoupler is
@@ -25,15 +25,33 @@ package decoupler is
     STREAM_DROP
     );
 
+  -- What a closed AXI4-MM gate does with new requests.
+  type mm_policy_t is (
+    -- Requests wait: ready is low. For a master in the region, which is
+    -- reset next.
+    MM_HOLD,
+    -- Requests are answered at once with SLVERR (read data zero), so
+    -- that a master outside the region never waits on it. A CPU then
+    -- gets a bus error.
+    MM_ERROR
+    );
+
   -- Stream gate, for either direction across the region boundary. It
   -- carries one stream, from in to out: one instance per stream.
   --
   -- With decouple_i, it closes at the next packet boundary: at once
   -- between packets, else on the transfer of the last beat of the
   -- current one. A packet is never cut, the next one never starts.
-  -- closed_o tells it is closed. A first beat waiting to be taken when
-  -- it closes is withdrawn (no handshake happened). Without last in
-  -- config_c, every beat is a packet.
+  -- closed_o tells it is closed. Without last in config_c, every beat
+  -- is a packet.
+  --
+  -- to_region_c tells out_o goes to the region. Then, a first beat shown
+  -- and not taken yet when closing is withdrawn: the region is reset
+  -- next, and may refuse new packets once asked to shut down. If the
+  -- request is then cancelled, the region saw that beat withdrawn
+  -- without handshake: region modules should act on handshakes only.
+  -- Toward the static side, a beat shown is kept until taken, as AXI
+  -- wants: its packet passes, then the gate closes.
   --
   -- While closed, out_o is never valid, and upstream is handled as
   -- policy_c says. With STREAM_DROP, the gate opens again between
@@ -52,7 +70,9 @@ package decoupler is
   component axi4_stream_decoupler is
     generic(
       config_c : nsl_amba.axi4_stream.config_t;
-      policy_c : stream_policy_t
+      policy_c : stream_policy_t;
+      -- out_o goes to the region
+      to_region_c : boolean
       );
     port(
       clock_i : in std_ulogic;
@@ -70,6 +90,54 @@ package decoupler is
 
       out_o : out nsl_amba.axi4_stream.master_t;
       out_i : in nsl_amba.axi4_stream.slave_t
+      );
+  end component;
+
+  -- AXI4-MM gate, for either direction across the region boundary: a
+  -- master outside and a slave in the region, or a master
+  -- in the region and a slave outside. One instance per port; AXI4 or
+  -- AXI4-Lite as config_c says.
+  --
+  -- With decouple_i, it takes no new transaction, and waits for those
+  -- started to finish: writes up to their response, reads up to their
+  -- last data. Write data sent ahead of its address gets its address
+  -- through. Then it is closed: closed_o.
+  --
+  -- A request shown and not taken yet when draining starts is kept until
+  -- taken, as AXI wants. So a slave in the region must go on serving
+  -- requests after it acknowledged a shutdown.
+
+  --
+  -- While closed, nothing reaches the slave side, and requests from the
+  -- master side are handled as policy_c says. A request withdrawn
+  -- before closed cancels: nothing was cut.
+  --
+  -- max_outstanding_c bounds writes and reads in flight through the
+  -- gate: further requests wait.
+  --
+  -- After a reset, it is closed. decouple_i comes from
+  -- decoupler_sequencer: decouple_in_o when the slave is in the region
+  -- (requests go in), decouple_out_o when the master is.
+  component axi4_mm_decoupler is
+    generic(
+      config_c : nsl_amba.axi4_mm.config_t;
+      policy_c : mm_policy_t;
+      max_outstanding_c : positive := 16
+      );
+    port(
+      clock_i : in std_ulogic;
+      reset_n_i : in std_ulogic;
+
+      decouple_i : in std_ulogic;
+      closed_o : out std_ulogic;
+
+      -- Master side
+      in_i : in nsl_amba.axi4_mm.master_t;
+      in_o : out nsl_amba.axi4_mm.slave_t;
+
+      -- Slave side
+      out_o : out nsl_amba.axi4_mm.master_t;
+      out_i : in nsl_amba.axi4_mm.slave_t
       );
   end component;
 
