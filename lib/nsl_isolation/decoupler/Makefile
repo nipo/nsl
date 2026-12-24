@@ -4,3 +4,4 @@ vhdl-sources += signal_decoupler.vhd
 vhdl-sources += decoupler_sequencer.vhd
 
 deps += nsl_amba.axi4_stream
+deps += nsl_logic.bool
