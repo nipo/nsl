@@ -97,6 +97,12 @@ def test_module_defaults_to_entity_name():
     (dict(ports={"a": {"direction": "out", "rest": -1}}), "does not fit"),
     (dict(control="none", ports={"a": {"direction": "out", "rest": 1}}),
      "'rest' needs a decoupler"),
+    (dict(timeout=-1), "'timeout' must be an integer"),
+    (dict(timeout="long"), "'timeout' must be an integer"),
+    (dict(shutdown="yes"), "'shutdown' must be true or false"),
+    (dict(control="none", timeout=10), "'timeout' needs a decoupler"),
+    (dict(control="none", shutdown=True), "'shutdown' needs a decoupler"),
+    (dict(ports={"shutdown_ack": "out"}), "reserved"),
 ])
 def test_parse_errors(changes, message):
     with pytest.raises(InterfaceError, match=message):
@@ -236,6 +242,63 @@ def test_bus_partition_has_control_and_gates():
     assert partition.count("axi4_stream_decoupler") == 2
     assert "rm : accel.accel_rp_pkg.accel_rp_rm\n" in partition
     assert re.search(r"reset_n\s+=> rm_reset_n_s", partition)
+
+
+def test_stream_gates_close_at_packet_boundaries():
+    """Gates follow the sequencer's decouple and force, and report closed"""
+    partition = vhdl.files(interface(), "x.yaml")["accel_rp.vhd"]
+
+    assert re.search(r"in_gate : .*in_from_region_c => false\).*"
+                     r"decouple_i\s+=> gate_decouple_s,\s+force_i\s+=> gate_force_s,"
+                     r"\s+closed_o\s+=> closed_s\(0\)", partition, re.S)
+    assert re.search(r"out_gate : .*in_from_region_c => true\).*"
+                     r"closed_o\s+=> closed_s\(1\)", partition, re.S)
+    assert "signal closed_s        : std_ulogic_vector(0 to 1);" in partition
+    assert re.search(r"timeout_cycles_c => 65536,\s+closed_count_c\s+=> 2,"
+                     r"\s+ack_count_c\s+=> 0\)", partition)
+    assert re.search(r"shutdown_o\s+=> open,", partition)
+    assert re.search(r"closed_i\s+=> closed_s\)", partition)
+    assert "ack_i" not in partition
+    assert "shutdown" not in vhdl.files(interface(), "x.yaml")["accel_rp_rm.vhd"]
+
+
+def test_timeout():
+    partition = vhdl.files(interface(timeout=0), "x.yaml")["accel_rp.vhd"]
+
+    assert re.search(r"timeout_cycles_c => 0,", partition)
+
+
+def test_shutdown_handshake():
+    """The module gets shutdown_i and shutdown_ack_o, the sequencer its ack"""
+    files = vhdl.files(interface(shutdown=True), "x.yaml")
+
+    module = port_clause(files["accel_rp_pkg.vhd"], "accel_core")
+    assert module[:4] == [("clock_i", "in", "std_ulogic"),
+                          ("reset_n_i", "in", "std_ulogic"),
+                          ("shutdown_i", "in", "std_ulogic"),
+                          ("shutdown_ack_o", "out", "std_ulogic")]
+    black_box = port_clause(files["accel_rp_rm.vhd"], "accel_rp_rm")
+    assert black_box == port_clause(files["accel_rp_pkg.vhd"], "accel_rp_rm")
+    assert black_box[2:4] == [("shutdown", "in", "std_logic"),
+                              ("shutdown_ack", "out", "std_logic")]
+    assert re.search(r"shutdown_i\s+=> shutdown,\s+shutdown_ack_o\s+=> shutdown_ack,",
+                     files["accel_rp_rm.vhd"])
+
+    partition = files["accel_rp.vhd"]
+    assert re.search(r"ack_count_c\s+=> 1\)", partition)
+    assert re.search(r"shutdown_o\s+=> shutdown_s,\s+ack_i\(0\)\s+=> shutdown_ack_s,",
+                     partition)
+    assert re.search(r"rm : .*shutdown\s+=> shutdown_s,\s+shutdown_ack\s+=> shutdown_ack_s,",
+                     partition, re.S)
+    # Not on the entity the static design instantiates
+    assert "shutdown" not in str(port_clause(partition, "accel_rp"))
+
+
+def test_partition_without_streams():
+    partition = vhdl.files(interface(ports={"irq": "out"}), "x.yaml")["accel_rp.vhd"]
+
+    assert "closed_s" not in partition
+    assert re.search(r"closed_count_c\s+=> 0,", partition)
 
 
 def test_bus_partition_streams_go_through_the_decoupler():

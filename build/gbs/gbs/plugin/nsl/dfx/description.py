@@ -11,6 +11,8 @@ read here::
       name: accelerator             # prefix of the other generated units (default: entity)
       module: accel_core            # entity every module implements (default <name>_module)
       control: bus                  # bus (default), signal or none
+      timeout: 65536                # cycles before a forced cut (default 65536)
+      shutdown: false               # module acknowledges shutdown (default false)
       ports:
         in:   {axi4-stream: in, bytes: 3, last: true}
         out:  {axi4-stream: out, bytes: 3, last: true}
@@ -26,6 +28,18 @@ output, its ``rest``: the value it reads while the module is decoupled,
 0 by default. ``rest`` is a string of bits, most significant first, as
 wide as the port, or a natural number. Inputs are not gated (the module
 is in reset), and with ``control: none`` nothing is: no ``rest`` there.
+
+On decoupling, stream gates close at the next packet boundary (after a
+beat with last, or at once between packets). If they are not all closed
+after ``timeout`` cycles, they cut: a packet in flight ends with a
+closing beat (last, no data) to the static design, and the rest of a
+packet from the static design is dropped. ``timeout: 0`` cuts at once.
+
+With ``shutdown: true``, the module gets ``shutdown_i`` and
+``shutdown_ack_o``. Once shutdown_i is high, it starts no new packet,
+completes the started ones, then holds shutdown_ack_o high. The gates
+close after the acknowledge, so nothing is lost; the same timeout
+applies. Both keys need a decoupler: not with ``control: none``.
 
 Library work, the default, is that of the root partitions of a project:
 modules may then be sources of the project rather than of a library.
@@ -51,7 +65,8 @@ from typing import Any, Optional
 __all__ = ["Interface", "InterfaceError", "Port", "Stream"]
 
 _NAME = re.compile(r"[a-z][a-z0-9]*(_[a-z0-9]+)*")
-_RESERVED = {"clock", "reset_n", "ctrl", "decouple", "decoupled", "rm"}
+_RESERVED = {"clock", "reset_n", "ctrl", "decouple", "decoupled", "rm",
+             "shutdown", "shutdown_ack"}
 _QUALIFIED = re.compile(r"(?:([a-z][a-z0-9]*(?:_[a-z0-9]+)*)\.)?([a-z][a-z0-9]*(?:_[a-z0-9]+)*)")
 
 CONTROLS = ("bus", "signal", "none")
@@ -269,6 +284,8 @@ class Interface:
             none, it has no isolation at all
         clock: Clock port of the entity and of the modules
         reset: Active low reset port of the entity and of the modules
+        timeout: Cycles before stream gates are forced to cut, 0 for at once
+        shutdown: Whether the modules have shutdown_i and shutdown_ack_o
     """
     library: str
     entity: str
@@ -279,8 +296,11 @@ class Interface:
     control: str = "bus"
     clock: str = "clock_i"
     reset: str = "reset_n_i"
+    timeout: int = 2**16
+    shutdown: bool = False
 
-    KEYS = {"library", "entity", "name", "module", "ports", "control", "clock", "reset"}
+    KEYS = {"library", "entity", "name", "module", "ports", "control", "clock", "reset",
+            "timeout", "shutdown"}
 
     @classmethod
     def parse(cls, data: Any) -> "Interface":
@@ -326,10 +346,16 @@ class Interface:
         ports = data["ports"]
         if not isinstance(ports, dict) or not ports:
             raise InterfaceError("'ports' must be a non-empty mapping")
+        timeout = _natural("interface", data, "timeout", 2**16, 2**31 - 1)
+        shutdown = _flag("interface", data, "shutdown", False)
         interface = cls(library, entity, module,
                         tuple(Port.parse(name, p) for name, p in ports.items()),
-                        entity_library, name, control, clock, reset)
+                        entity_library, name, control, clock, reset, timeout, shutdown)
         if control == "none":
+            for key in ("timeout", "shutdown"):
+                if key in data:
+                    raise InterfaceError(f"'{key}' needs a decoupler, there is none "
+                                         f"with control none")
             for port in interface.ports:
                 if port.rest is not None:
                     raise InterfaceError(f"port {port.name!r}: 'rest' needs a decoupler, "
@@ -373,8 +399,11 @@ class Interface:
         return ports
 
     def module_ports(self) -> list[tuple[str, str, str]]:
-        return [(self.clock, "in", "std_ulogic"), (self.reset, "in", "std_ulogic"),
-                *self.record_ports()]
+        ports = [(self.clock, "in", "std_ulogic"), (self.reset, "in", "std_ulogic")]
+        if self.shutdown:
+            ports += [("shutdown_i", "in", "std_ulogic"),
+                      ("shutdown_ack_o", "out", "std_ulogic")]
+        return ports + self.record_ports()
 
     @property
     def streams(self) -> list[Port]:
