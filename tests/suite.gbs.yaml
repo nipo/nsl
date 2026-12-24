@@ -1094,6 +1094,9 @@ projects:
   - name: isolation_decoupler
     path: isolation/decoupler
     tags: [ghdl, simulation]
+  - name: isolation_decoupler_mm
+    path: isolation/decoupler_mm
+    tags: [ghdl, simulation]
   - name: pcapng_ring_writer
     path: pcapng/ring_writer
     tags: [ghdl, yavs, simulation]

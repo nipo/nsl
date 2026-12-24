@@ -527,10 +527,13 @@ begin
 
     -- A beat shown is held until taken, or withdrawn between packets
     procedure check(what : string; variable pt : inout point_t;
-                    signal m : master_t; signal s : slave_t)
+                    signal m : master_t; signal s : slave_t;
+                    strict : boolean := false)
     is
     begin
       if pt.shown then
+        assert not strict or m.valid = '1'
+          report name_c & ": " & what & " beat withdrawn" severity failure;
         if m.valid = '1' then
           assert_equal(name_c & ": " & what & " held beat",
                        vector_pack(cfg_c, elements_c, m),
@@ -557,7 +560,7 @@ begin
       static_out := (false, false, transfer_defaults(cfg_c));
       region_in := (false, false, transfer_defaults(cfg_c));
     else
-      check("static output", static_out, out_s.m, out_s.s);
+      check("static output", static_out, out_s.m, out_s.s, strict => true);
       if region_reset_n_s = '1' then
         check("region input", region_in, region_in_s.m, region_in_s.s);
       else
@@ -722,7 +725,8 @@ begin
   in_gate: nsl_isolation.decoupler.axi4_stream_decoupler
     generic map(
       config_c => cfg_c,
-      policy_c => in_policy_c
+      policy_c => in_policy_c,
+      to_region_c => true
       )
     port map(
       clock_i => clock_i,
@@ -738,7 +742,8 @@ begin
   out_gate: nsl_isolation.decoupler.axi4_stream_decoupler
     generic map(
       config_c => cfg_c,
-      policy_c => out_policy_c
+      policy_c => out_policy_c,
+      to_region_c => false
       )
     port map(
       clock_i => clock_i,
@@ -756,7 +761,8 @@ begin
   raw_gate: nsl_isolation.decoupler.axi4_stream_decoupler
     generic map(
       config_c => raw_cfg_c,
-      policy_c => nsl_isolation.decoupler.STREAM_HOLD
+      policy_c => nsl_isolation.decoupler.STREAM_HOLD,
+      to_region_c => false
       )
     port map(
       clock_i => clock_i,
@@ -775,7 +781,8 @@ begin
   no_ready_gate: nsl_isolation.decoupler.axi4_stream_decoupler
     generic map(
       config_c => no_ready_cfg_c,
-      policy_c => nsl_isolation.decoupler.STREAM_HOLD
+      policy_c => nsl_isolation.decoupler.STREAM_HOLD,
+      to_region_c => true
       )
     port map(
       clock_i => clock_i,
