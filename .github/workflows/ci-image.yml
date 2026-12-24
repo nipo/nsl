@@ -46,12 +46,22 @@ jobs:
         env:
           OWNER: ${{ github.repository_owner }}
 
+      - name: Resolve gbs master
+        id: gbs
+        # Layer cache is keyed on the build arguments: a branch name would
+        # keep serving the gbs version of the first build.
+        run: |
+          ref=$(git ls-remote --exit-code https://github.com/nipo/gbs.git refs/heads/master)
+          echo "ref=${ref%%[[:space:]]*}" >> "$GITHUB_OUTPUT"
+
       - name: Build and push
         uses: docker/build-push-action@v7
         with:
           context: .
           file: ci/Dockerfile
           push: true
+          build-args: |
+            GBS_REF=${{ steps.gbs.outputs.ref }}
           tags: |
             ghcr.io/${{ steps.meta.outputs.owner }}/nsl-ci:latest
             ghcr.io/${{ steps.meta.outputs.owner }}/nsl-ci:sha-${{ github.sha }}
