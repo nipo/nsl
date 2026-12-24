@@ -203,10 +203,13 @@ def _gate(port: Port, index: int, clock: str, reset: str,
     pairs += [("decouple_i", f"decouple_{side}_s"), ("closed_o", f"closed_{side}_s({index})"),
               ("in_i", in_i), ("in_o", in_o), ("out_o", out_o), ("out_i", out_i)]
     policy = "STREAM_HOLD" if port.stream.decoupled == "hold" else "STREAM_DROP"
+    # Toward the static side, a beat shown is kept until taken
+    to_region = "true" if side == "in" else "false"
     return (f"  {port.name}_gate : nsl_isolation.decoupler.axi4_stream_decoupler\n"
             f"    generic map (\n"
-            f"      config_c => {prefix}{_config(port)},\n"
-            f"      policy_c => nsl_isolation.decoupler.{policy})\n"
+            f"      config_c    => {prefix}{_config(port)},\n"
+            f"      policy_c    => nsl_isolation.decoupler.{policy},\n"
+            f"      to_region_c => {to_region})\n"
             f"    port map (\n{_map(pairs, '      ')});\n")
 
 
