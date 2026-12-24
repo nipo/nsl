@@ -29,127 +29,239 @@ repositories:
 
 ## DFX partitions
 
-For partial reconfiguration with gbs (`dfx:` root partitions, Vivado), the
-plugin generates the logic around a reconfigurable partition from its
-description, so that neither the static design nor the modules have to
-write it: decoupler, its control registers, and the conversion between
-NSL records and the flat ports a black box needs.
+Partial reconfiguration (gbs `dfx:` root partitions, Vivado) has two
+sides:
 
-The description is the file the platform names as `file` of the
-partition. gbs reads its `region`, the plugin its `interface`:
+- The **reconfigurable partition (RP)**: the slot in the static design.
+  Your top instantiates it like any entity, and it stays in place while
+  modules come and go.
+- The **reconfigurable modules (RM)**: what you write, one per function
+  that can be loaded into the slot (an adder, a subtractor...).
 
-```yaml
-# accelerator.dfx.yaml
-region:
-  - SLICE_X38Y60:SLICE_X47Y119
-interface:
-  entity: accel_rp        # what the static design instantiates
-  library: accel          # library of the generated units and of the modules (default work)
-  module: accel_module    # entity every module implements (default <name>_module)
-  control: bus            # where the control registers go: bus (default), signal, none
-  ports:                  # directions seen from the module
-    in:   {axi4-stream: in, bytes: 3, last: true}
-    out:  {axi4-stream: out, bytes: 3, last: true}
-    irq:  out             # std_ulogic
-    mode: in 4            # std_ulogic_vector(3 downto 0)
-    irq_n:  {direction: out, rest: 1}
-    status: {direction: out, width: 8, rest: "10100101"}
+Making every RM fit the RP is this plugin's job. From a description of
+the interface, it generates the RP entity and everything between it and
+your module: stream gates that close at packet boundaries, plain-output
+gates, a sequencer that holds the module in reset while it is
+reconfigured, optional control registers, and the conversion between NSL
+records and the flat ports Vivado needs at a reconfigurable cell.
+
+```
+ static design (yours)
+ +------------------------------------------------------------------+
+ |  top                                                             |
+ |   +------------------------------------------------------------+ |
+ |   | accel : accel_rp          RP, generated                    | |
+ |   |                                                            | |
+ |   |  control regs -> sequencer (reset, gate control)           | |
+ |   |                                                            | |
+ |   |          +--------------------------------------+          | |
+ |  -+-> gate --+-> rm : accel_rp_rm  cell, generated -+-> gate --+-+->
+ |   |          |     +----------------------------+   |          | |
+ |   |          |     | accel_module   RM, yours   |   |          | |
+ |   |          |     +----------------------------+   |          | |
+ |   |          +--------------------------------------+          | |
+ |   +------------------------------------------------------------+ |
+ +------------------------------------------------------------------+
 ```
 
-The map form of a port gives its `direction`, its `width` for a
-`std_ulogic_vector` (`type` may be given too:
-`{type: std_ulogic_vector, direction: in, width: 4}`), and for an output
-its `rest`: what the static design reads on it while the module is
-decoupled, 0 by default. `rest` is a string of bits, most significant
-first, as wide as the port, or a natural number (`rest: 0xA5`). It is an
-error on inputs, which are not gated (the module is in reset), and with
-`control: none`, which has no decoupler.
+### Your job
 
-With library `work`, the default, the units go where the sources of the
-root partitions of a project go: modules can be sources of the project
-(its `root`, see `reference` in the gbs documentation) rather than a
-library.
+1. **Describe the interface** in the partition file, next to the
+   region gbs reads:
 
-Stream options are those of `nsl_amba.axi4_stream.config()`: `bytes`,
-`last`, `keep`, `strobe`, `ready` (default true), `user`, `id`, `dest`.
+   ```yaml
+   # accelerator.dfx.yaml
+   region:
+     - SLICE_X38Y60:SLICE_X47Y119
+   interface:
+     library: accel          # library of the generated units and of the RMs (default work)
+     entity: accel_rp        # the RP, what your top instantiates
+     module: accel_module    # the entity every RM implements (default <name>_module)
+     ports:                  # directions seen from the RM
+       in:  {axi4-stream: in, bytes: 3, last: true}
+       out: {axi4-stream: out, bytes: 3, last: true}
+       irq: out              # std_ulogic
+   ```
 
-More keys:
+2. **Write the RMs.** Each one is an entity named after `module`, in
+   `library`, with NSL record ports: the clock, the reset, then one or
+   two ports per interface port. Each RM is a gbs partition of its own:
 
-- `name`: prefix of the other generated units, default the entity name.
-- `clock`, `reset`: names of the clock and active-low reset ports of the
-  entity and the module, default `clock_i` and `reset_n_i`.
-- `entity` may be `lib.name`: the entity is then generated into library
-  `lib`, the others into `library`. This puts the partition in place of an
-  entity of another library, such as a unit of a CPU core, whose ports the
-  description then repeats. `library` is then needed, and may not be `work`:
-  in `lib`, `work` would name `lib`.
+   ```vhdl
+   library nsl_amba;
 
-Declare it as a repository, in the platform project and in module projects:
+   entity accel_module is
+     port (
+       clock_i   : in  std_ulogic;
+       reset_n_i : in  std_ulogic;
+       in_i      : in  nsl_amba.axi4_stream.master_t;
+       in_o      : out nsl_amba.axi4_stream.slave_t;
+       out_o     : out nsl_amba.axi4_stream.master_t;
+       out_i     : in  nsl_amba.axi4_stream.slave_t;
+       irq_o     : out std_ulogic);
+   end entity;
+   ```
 
-```yaml
-repositories:
-  - path: accelerator.dfx.yaml     # or the platform package, platform.zip
-    loader: nsl-dfx-partition
+   Stream configurations are in the generated package:
+   `accel.accel_rp_pkg.in_config_c`. Generics are allowed if they have
+   defaults; none are set.
+
+3. **Instantiate the RP** in the static design. With the default
+   `control: bus`, it has an AXI4-Lite port for its control registers:
+
+   ```vhdl
+   accel : entity accel.accel_rp
+     port map (
+       clock_i => clock_s, reset_n_i => reset_n_s,
+       ctrl_i => ctrl_m_s, ctrl_o => ctrl_s_s, decoupled_o => open,
+       in_i => tx_s.m, in_o => tx_s.s,
+       out_o => rx_s.m, out_i => rx_s.s,
+       irq_o => irq_s);
+   ```
+
+4. **Declare the file as a repository**, in the platform project and in
+   module projects, and name a reference RM in the platform's `dfx:`
+   section (see the gbs documentation):
+
+   ```yaml
+   repositories:
+     - path: accelerator.dfx.yaml     # or the platform package, platform.zip
+       loader: nsl-dfx-partition
+   ```
+
+That is all, as long as your RM is fine with being reset at any time
+between packets: packets the RM has taken and not answered yet are lost
+when it is swapped. If it is not, use the shutdown handshake below.
+
+### What happens on a swap
+
+Software writes 1 to the decouple register (`xlnx,pr-decoupler` in Linux
+does), waits for the decoupled bit, loads the partial bitstream, then
+writes 0. Meanwhile:
+
+1. With `shutdown: true`, the RM is asked to finish its work, and the
+   sequencer waits for its acknowledge.
+2. Stream gates close, each at the next packet boundary (after a beat
+   with last, or at once between packets). Packets are never cut.
+3. If the gates are not all closed after `timeout` cycles, they cut: a
+   packet half sent to the static design is ended with a closing beat
+   (last, no data, no keep), and the rest of a packet half received from
+   the static design is dropped, up to its last beat.
+4. The RM is held in reset; plain outputs read their `rest` value.
+5. On release, the reset is lifted first, then the gates open.
+
+### Shutdown handshake (optional)
+
+With `shutdown: true`, the RM gets two more ports, after the reset:
+
+```vhdl
+shutdown_i     : in  std_ulogic;  -- please stop
+shutdown_ack_o : out std_ulogic;  -- stopped, nothing in flight
 ```
 
-It adds four partitions, each named after the unit it has:
+Its contract:
 
-- `accel.accel_rp`: entity `accel_rp`, which the static design
-  instantiates. Ports: the clock, the reset, those of `control` (below),
-  then those of the module. It holds the reconfigurable cell, instance
-  `rm`, and around it, unless `control` is `none`, the decoupler. The
-  plugin tells gbs the entity of `rm` (`BuildContext.dfx_cell_register()`):
-  the platform needs no `instance` for the partition, gbs finds the cell by
-  it. An `instance`, if given, is `<instance of accel_rp>/rm`.
-- `accel.accel_rp_rm`: entity `accel_rp_rm`, the reconfigurable cell and
-  top of module builds: flat ports to records, around the module.
-- `accel.accel_rp_control`: entity `accel_rp_control`, the control
-  registers. Ports `clock_i`, `reset_n_i`, `ctrl_i`/`ctrl_o` (AXI4-Lite,
-  generic `ctrl_config_c`), `decouple_o`, `decoupled_i`.
-- `accel.accel_rp_pkg`: package `accel_rp_pkg`, with the stream
-  configurations (`<port>_config_c`) and the components of the others.
+1. once `shutdown_i` is high, start no new packet;
+2. finish everything already started, answers included;
+3. then hold `shutdown_ack_o` high (until reset).
 
-`control` selects where the control registers are:
+A stateless RM can acknowledge at once (`shutdown_ack_o <= shutdown_i`).
+A store-and-forward RM acknowledges when it is idle:
 
-| `control` | Ports of the entity | Use |
-|-----------|---------------------|-----|
-| `bus` | `ctrl_i`/`ctrl_o` (AXI4-Lite), `decoupled_o` | The entity has the registers; connect the bus. |
-| `signal` | `decouple_i`, `decoupled_o` | Instantiate `accel_rp_control` elsewhere, or drive decoupling from other logic. |
-| `none` | none | No decoupler: instantiate `accel_rp_control` and make the partition safe to reconfigure by other means, such as software that stops using it. |
+```vhdl
+in_o <= accept(config_c, r.state = ST_IDLE and shutdown_i = '0');
+shutdown_ack_o <= to_logic(r.state = ST_IDLE and shutdown_i = '1');
+```
 
-The module entity has the clock and reset ports (`clock_i`, `reset_n_i` by
-default), and for each port of the interface:
+The same `timeout` covers the handshake and the gates: an RM that never
+acknowledges is cut anyway.
 
-- `axi4-stream`, in: `<name>_i : master_t`, `<name>_o : slave_t`; out:
+### Reference
+
+Interface keys:
+
+| Key | Default | Meaning |
+|-----|---------|---------|
+| `entity` | required | The RP entity. May be `lib.name` (below). |
+| `ports` | required | Interface ports, directions seen from the RM. |
+| `library` | `work` | Library of the generated units and of the RMs. |
+| `module` | `<name>_module` | Entity every RM implements. |
+| `name` | `entity` | Prefix of the other generated units. |
+| `control` | `bus` | Where decoupling is driven from: `bus`, `signal`, `none`. |
+| `timeout` | 65536 | Cycles before a forced cut, 0 to cut at once. |
+| `shutdown` | false | Give RMs the shutdown handshake. |
+| `clock`, `reset` | `clock_i`, `reset_n_i` | Clock and active-low reset port names, of the RP and the RMs. |
+
+Ports, short and map forms:
+
+- `in` / `out`: `std_ulogic`; `in 4` / `out 4`: `std_ulogic_vector(3 downto 0)`
+- `{direction: out, width: 8, rest: "10100101"}`: `rest` is what the
+  static design reads on an output while the RM is decoupled, 0 by
+  default: a string of bits, most significant first, or a natural
+  (`rest: 0xA5`). Not for inputs, which are not gated (the RM is in
+  reset). `type` may be given: `{type: std_ulogic_vector, direction: in, width: 4}`.
+- `{axi4-stream: in, bytes: 3, last: true}`: options of
+  `nsl_amba.axi4_stream.config()`: `bytes`, `last`, `keep`, `strobe`,
+  `ready` (default true), `user`, `id`, `dest`. Without `last`, every
+  beat is a packet.
+
+RM ports, after `clock_i` and `reset_n_i` (and the shutdown pair):
+
+- `axi4-stream` in: `<name>_i : master_t`, `<name>_o : slave_t`; out:
   `<name>_o : master_t`, `<name>_i : slave_t`
-- `std_ulogic` and `std_ulogic_vector(width-1 downto 0)`: `<name>_i` or
-  `<name>_o`
+- `std_ulogic`, `std_ulogic_vector(width-1 downto 0)`: `<name>_i` or `<name>_o`
 
-Generics need defaults, none are set. With a decoupler, the module is held
-in reset while decoupled.
+The RP has the clock, the reset, the ports of `control`, then the same
+ports as the RM:
+
+| `control` | Extra RP ports | Use |
+|-----------|----------------|-----|
+| `bus` | `ctrl_i`/`ctrl_o` (AXI4-Lite), `decoupled_o` | The RP has the control registers; connect the bus. |
+| `signal` | `decouple_i`, `decoupled_o` | Instantiate `<name>_control` elsewhere, or drive decoupling from other logic. |
+| `none` | none | No gates, no sequencer: the design makes the partition safe to reconfigure by other means, such as software that stops using it. No `rest`, `timeout` or `shutdown` then. |
+
+Generated units, each a gbs partition named after it (here with
+`library: accel`, `entity: accel_rp`):
+
+- `accel.accel_rp`: the RP. Inside: the reconfigurable cell, instance
+  `rm`, and around it, unless `control: none`, the gates and the
+  sequencer. The plugin tells gbs the entity of `rm`
+  (`BuildContext.dfx_cell_register()`), so the platform needs no
+  `instance` for the partition. If given, it is `<instance of accel_rp>/rm`.
+- `accel.accel_rp_rm`: the reconfigurable cell, top of module builds: a
+  wrapper converting flat ports to records around your RM. Despite the
+  name, this is not your RM, it is the black box your RM is placed in.
+- `accel.accel_rp_control`: the control registers. Ports `clock_i`,
+  `reset_n_i`, `ctrl_i`/`ctrl_o` (AXI4-Lite, generic `ctrl_config_c`),
+  `decouple_o`, `decoupled_i`.
+- `accel.accel_rp_pkg`: package with the stream configurations
+  (`<port>_config_c`) and the components of the others.
 
 Control registers, 32 bits:
 
 | Offset | Content |
 |--------|---------|
-| 0x0 | bit 0: write 1 to decouple (`decouple_o`), 0 to couple. Reads `decoupled_i`: with the generated decoupler, 1 until the module is out of reset and coupled again (Linux `xlnx,pr-decoupler`). |
+| 0x0 | bit 0: write 1 to decouple (`decouple_o`), 0 to couple. Reads `decoupled_i`: 1 until the RM is out of reset and coupled again (Linux `xlnx,pr-decoupler`). |
 | 0x4 | Platform ID: USR_ACCESS of the running bitstream, which gbs sets to the USERID of the platform. A partial bitstream fits if its header has the same `UserID`. |
 
 The device has one USR_ACCESS primitive: in a design with several
 partitions, set generic `platform_id_c` to false on the control registers of
-all but one (on the entity in `bus` mode, on `<name>_control` otherwise).
-Their register 0x4 reads 0; the platform ID is that of the other one.
+all but one (on the RP in `bus` mode, on `<name>_control` otherwise).
+Their register 0x4 reads 0.
 
-While decoupled, streams are cut by `nsl_isolation.decoupler.axi4_stream_decoupler`,
-and plain outputs of the module read their `rest` value (default 0) through
-`nsl_isolation.decoupler.signal_decoupler`. Plain inputs pass: the module is
-in reset.
+Notes:
 
-The generated units instantiate the NSL components of the project
-(`nsl_isolation.decoupler`, `nsl_amba.packer`, `nsl_amba.axi4_mm`,
-`nsl_xilinx.usr_access`) rather than copying them: changing those changes
-what is built.
-
-The module is instantiated through a component. Generating into the library
-of the modules lets every tool bind it: Vivado also finds the entity in
-another library, GHDL does not.
+- With library `work`, the default, the units go where the sources of
+  the root partitions of a project go: RMs can be sources of the project
+  rather than of a library.
+- `entity: lib.name` generates the RP into library `lib`, the others into
+  `library`. This puts the partition in place of an entity of another
+  library, such as a unit of a CPU core, whose ports the description then
+  repeats. `library` is then needed, and may not be `work`: in `lib`,
+  `work` would name `lib`.
+- The generated units instantiate the NSL components of the project
+  (`nsl_isolation.decoupler`, `nsl_amba.packer`, `nsl_amba.axi4_mm`,
+  `nsl_xilinx.usr_access`) rather than copying them.
+- The RM is instantiated through a component. Generating into the library
+  of the RMs lets every tool bind it: Vivado also finds the entity in
+  another library, GHDL does not.
