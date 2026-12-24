@@ -17,8 +17,8 @@ library: accel
 entity: accel_rp
 module: accel_core
 ports:
-  in:   {type: axi4-stream, direction: in, bytes: 3, last: true}
-  out:  {type: axi4-stream, direction: out, bytes: 2, ready: false, user: 2}
+  in:   {type: axi4-stream, direction: in, bytes: 3, last: true, decoupled: hold}
+  out:  {type: axi4-stream, direction: out, bytes: 2, ready: false, user: 2, decoupled: drop}
   irq:  {type: std_ulogic, direction: out}
   mode: {type: std_ulogic_vector, direction: in, width: 4}
 """
@@ -26,6 +26,11 @@ ports:
 
 def interface(text=INTERFACE, **changes):
     data = yaml.safe_load(text)
+    if changes.get("control") == "none" and "ports" not in changes:
+        # Without decoupler, streams have no policy
+        for port in data["ports"].values():
+            if isinstance(port, dict):
+                port.pop("decoupled", None)
     data.update(changes)
     return Interface.parse({k: v for k, v in data.items() if v is not None})
 
@@ -37,12 +42,12 @@ def test_parse():
 
     assert (i.library, i.entity, i.module) == ("accel", "accel_rp", "accel_core")
     assert [p.name for p in i.ports] == ["in", "out", "irq", "mode"]
-    assert i.ports[1].stream == Stream(bytes=2, ready=False, user=2)
+    assert i.ports[1].stream == Stream(bytes=2, ready=False, user=2, decoupled="drop")
     assert i.ports[3].width == 4
 
 
 def test_short_ports():
-    i = interface(ports={"in": {"axi4-stream": "in", "bytes": 3, "last": True},
+    i = interface(ports={"in": {"axi4-stream": "in", "bytes": 3, "last": True, "decoupled": "hold"},
                          "irq": "out", "mode": "in 4"})
 
     assert [(p.name, p.kind, p.direction, p.width) for p in i.ports] == [
@@ -97,11 +102,14 @@ def test_module_defaults_to_entity_name():
     (dict(ports={"a": {"direction": "out", "rest": -1}}), "does not fit"),
     (dict(control="none", ports={"a": {"direction": "out", "rest": 1}}),
      "'rest' needs a decoupler"),
-    (dict(timeout=-1), "'timeout' must be an integer"),
-    (dict(timeout="long"), "'timeout' must be an integer"),
+    (dict(timeout=10), "unknown keys: timeout"),
     (dict(shutdown="yes"), "'shutdown' must be true or false"),
-    (dict(control="none", timeout=10), "'timeout' needs a decoupler"),
     (dict(control="none", shutdown=True), "'shutdown' needs a decoupler"),
+    (dict(ports={"a": {"axi4-stream": "in", "bytes": 1}}), "missing 'decoupled'"),
+    (dict(ports={"a": {"axi4-stream": "in", "bytes": 1, "decoupled": "wait"}}),
+     "'decoupled' must be hold or drop"),
+    (dict(control="none", ports={"a": {"axi4-stream": "in", "bytes": 1, "decoupled": "hold"}}),
+     "'decoupled' needs a decoupler"),
     (dict(ports={"shutdown_ack": "out"}), "reserved"),
 ])
 def test_parse_errors(changes, message):
@@ -245,27 +253,26 @@ def test_bus_partition_has_control_and_gates():
 
 
 def test_stream_gates_close_at_packet_boundaries():
-    """Gates follow the sequencer's decouple and force, and report closed"""
+    """Gates of inputs close first, then those of outputs, with their policy"""
     partition = vhdl.files(interface(), "x.yaml")["accel_rp.vhd"]
 
-    assert re.search(r"in_gate : .*in_from_region_c => false\).*"
-                     r"decouple_i\s+=> gate_decouple_s,\s+force_i\s+=> gate_force_s,"
-                     r"\s+closed_o\s+=> closed_s\(0\)", partition, re.S)
-    assert re.search(r"out_gate : .*in_from_region_c => true\).*"
-                     r"closed_o\s+=> closed_s\(1\)", partition, re.S)
-    assert "signal closed_s        : std_ulogic_vector(0 to 1);" in partition
-    assert re.search(r"timeout_cycles_c => 65536,\s+closed_count_c\s+=> 2,"
-                     r"\s+ack_count_c\s+=> 0\)", partition)
+    assert re.search(r"in_gate : .*policy_c => nsl_isolation\.decoupler\.STREAM_HOLD\).*"
+                     r"decouple_i\s+=> decouple_in_s,\s+closed_o\s+=> closed_in_s\(0\)",
+                     partition, re.S)
+    assert re.search(r"out_gate : .*policy_c => nsl_isolation\.decoupler\.STREAM_DROP\).*"
+                     r"upstream_reset_n_i => rm_reset_n_s,\s+decouple_i\s+=> decouple_out_s,"
+                     r"\s+closed_o\s+=> closed_out_s\(0\)", partition, re.S)
+    assert "signal closed_in_s     : std_ulogic_vector(0 to 0);" in partition
+    assert "signal closed_out_s    : std_ulogic_vector(0 to 0);" in partition
+    assert re.search(r"in_count_c\s+=> 1,\s+out_count_c\s+=> 1,\s+ack_count_c\s+=> 0\)",
+                     partition)
     assert re.search(r"shutdown_o\s+=> open,", partition)
-    assert re.search(r"closed_i\s+=> closed_s\)", partition)
+    assert re.search(r"decouple_in_o\s+=> decouple_in_s,\s+closed_in_i\s+=> closed_in_s,"
+                     r"\s+decouple_out_o\s+=> decouple_out_s,\s+closed_out_i\s+=> closed_out_s\)",
+                     partition)
+    assert "timeout_cycles_c" not in partition
     assert "ack_i" not in partition
     assert "shutdown" not in vhdl.files(interface(), "x.yaml")["accel_rp_rm.vhd"]
-
-
-def test_timeout():
-    partition = vhdl.files(interface(timeout=0), "x.yaml")["accel_rp.vhd"]
-
-    assert re.search(r"timeout_cycles_c => 0,", partition)
 
 
 def test_shutdown_handshake():
@@ -297,8 +304,8 @@ def test_shutdown_handshake():
 def test_partition_without_streams():
     partition = vhdl.files(interface(ports={"irq": "out"}), "x.yaml")["accel_rp.vhd"]
 
-    assert "closed_s" not in partition
-    assert re.search(r"closed_count_c\s+=> 0,", partition)
+    assert "closed_in_s" not in partition and "closed_out_s" not in partition
+    assert re.search(r"in_count_c\s+=> 0,\s+out_count_c\s+=> 0,", partition)
 
 
 def test_bus_partition_streams_go_through_the_decoupler():
