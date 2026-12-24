@@ -4,8 +4,8 @@ use ieee.std_logic_1164.all;
 entity decoupler_sequencer is
   generic(
     cycle_count_c : positive := 4;
-    timeout_cycles_c : natural := 2**16;
-    closed_count_c : natural := 0;
+    in_count_c : natural := 0;
+    out_count_c : natural := 0;
     ack_count_c : natural := 0
     );
   port(
@@ -19,9 +19,11 @@ entity decoupler_sequencer is
     shutdown_o : out std_ulogic;
     ack_i : in std_ulogic_vector(ack_count_c-1 downto 0) := (others => '1');
 
-    decouple_o : out std_ulogic;
-    force_o : out std_ulogic;
-    closed_i : in std_ulogic_vector(closed_count_c-1 downto 0) := (others => '1')
+    decouple_in_o : out std_ulogic;
+    closed_in_i : in std_ulogic_vector(in_count_c-1 downto 0) := (others => '1');
+
+    decouple_out_o : out std_ulogic;
+    closed_out_i : in std_ulogic_vector(out_count_c-1 downto 0) := (others => '1')
     );
 end entity;
 
@@ -32,14 +34,17 @@ architecture beh of decoupler_sequencer is
     ST_COUPLED,
     -- Region asked to finish its work, interfaces open
     ST_SHUTDOWN,
-    -- Decouplers closing at their packet boundaries
-    ST_CLOSE,
-    -- Timeout: decouplers cut now, region still running for one cycle
-    ST_FORCE,
+    -- Interfaces into the region closing at their boundaries
+    ST_CLOSE_IN,
+    -- Interfaces out of the region closing at their boundaries, once
+    -- the region could finish what came in
+    ST_CLOSE_OUT,
     -- Decoupled, region in reset
     ST_RESET,
     -- Decoupled, region out of reset
-    ST_RELEASE
+    ST_RELEASE,
+    -- Decouplers opening: decoupled_o falls once they are open
+    ST_OPEN
     );
 
   -- Every output has its own register: region may use its reset
@@ -48,12 +53,11 @@ architecture beh of decoupler_sequencer is
   record
     state : state_t;
     left : integer range 0 to cycle_count_c-1;
-    timeout : integer range 0 to timeout_cycles_c;
     decoupled : std_ulogic;
     region_reset_n : std_ulogic;
     shutdown : std_ulogic;
-    decouple : std_ulogic;
-    force : std_ulogic;
+    decouple_in : std_ulogic;
+    decouple_out : std_ulogic;
   end record;
 
   signal r, rin : regs_t;
@@ -79,16 +83,15 @@ begin
     if reset_n_i = '0' then
       r.state <= ST_RESET;
       r.left <= cycle_count_c-1;
-      r.timeout <= timeout_cycles_c;
       r.decoupled <= '1';
       r.region_reset_n <= '0';
       r.shutdown <= '1';
-      r.decouple <= '1';
-      r.force <= '0';
+      r.decouple_in <= '1';
+      r.decouple_out <= '1';
     end if;
   end process;
 
-  transition: process(r, decouple_i, ack_i, closed_i) is
+  transition: process(r, decouple_i, ack_i, closed_in_i, closed_out_i) is
     procedure isolate is
     begin
       rin.state <= ST_RESET;
@@ -96,16 +99,18 @@ begin
       rin.decoupled <= '1';
       rin.region_reset_n <= '0';
       rin.shutdown <= '1';
-      rin.decouple <= '1';
-      rin.force <= '0';
+      rin.decouple_in <= '1';
+      rin.decouple_out <= '1';
     end procedure;
 
-    procedure cut is
+    -- Request withdrawn before the region was decoupled: the region was
+    -- not reset, interfaces open again
+    procedure cancel is
     begin
-      rin.state <= ST_FORCE;
-      rin.shutdown <= '1';
-      rin.decouple <= '1';
-      rin.force <= '1';
+      rin.state <= ST_COUPLED;
+      rin.shutdown <= '0';
+      rin.decouple_in <= '0';
+      rin.decouple_out <= '0';
     end procedure;
   begin
     rin <= r;
@@ -113,43 +118,41 @@ begin
     if r.left /= 0 then
       rin.left <= r.left - 1;
     end if;
-    if r.timeout /= 0 then
-      rin.timeout <= r.timeout - 1;
-    end if;
 
     case r.state is
       when ST_COUPLED =>
         if decouple_i = '1' then
-          rin.timeout <= timeout_cycles_c;
-          if timeout_cycles_c = 0 then
-            cut;
-          elsif ack_count_c /= 0 then
+          rin.shutdown <= '1';
+          if ack_count_c /= 0 then
             rin.state <= ST_SHUTDOWN;
-            rin.shutdown <= '1';
           else
-            rin.state <= ST_CLOSE;
-            rin.shutdown <= '1';
-            rin.decouple <= '1';
+            rin.state <= ST_CLOSE_IN;
+            rin.decouple_in <= '1';
           end if;
         end if;
 
       when ST_SHUTDOWN =>
-        if all_set(ack_i) then
-          rin.state <= ST_CLOSE;
-          rin.decouple <= '1';
-        elsif r.timeout = 0 then
-          cut;
+        if decouple_i = '0' then
+          cancel;
+        elsif all_set(ack_i) then
+          rin.state <= ST_CLOSE_IN;
+          rin.decouple_in <= '1';
         end if;
 
-      when ST_CLOSE =>
-        if all_set(closed_i) then
+      when ST_CLOSE_IN =>
+        if decouple_i = '0' then
+          cancel;
+        elsif all_set(closed_in_i) then
+          rin.state <= ST_CLOSE_OUT;
+          rin.decouple_out <= '1';
+        end if;
+
+      when ST_CLOSE_OUT =>
+        if decouple_i = '0' then
+          cancel;
+        elsif all_set(closed_out_i) then
           isolate;
-        elsif r.timeout = 0 then
-          cut;
         end if;
-
-      when ST_FORCE =>
-        isolate;
 
       when ST_RESET =>
         if r.left = 0 and decouple_i = '0' then
@@ -162,11 +165,16 @@ begin
         if decouple_i = '1' then
           isolate;
         elsif r.left = 0 then
-          rin.state <= ST_COUPLED;
-          rin.decoupled <= '0';
+          rin.state <= ST_OPEN;
           rin.shutdown <= '0';
-          rin.decouple <= '0';
+          rin.decouple_in <= '0';
+          rin.decouple_out <= '0';
         end if;
+
+      when ST_OPEN =>
+        -- Decouplers saw their request fall on this edge: open now
+        rin.state <= ST_COUPLED;
+        rin.decoupled <= '0';
     end case;
   end process;
 
@@ -175,8 +183,8 @@ begin
     decoupled_o <= r.decoupled;
     region_reset_n_o <= r.region_reset_n;
     shutdown_o <= r.shutdown;
-    decouple_o <= r.decouple;
-    force_o <= r.force;
+    decouple_in_o <= r.decouple_in;
+    decouple_out_o <= r.decouple_out;
   end process;
 
 end architecture;

@@ -1,20 +1,29 @@
 library ieee;
 use ieee.std_logic_1164.all;
 
+library nsl_isolation;
+
 package bench is
 
   component decoupler_bench is
     generic(
       name_c : string;
       cycle_count_c : positive;
-      timeout_cycles_c : natural;
-      -- The region acknowledges shutdown
+      -- The region acknowledges shutdown, when it is idle
       ack_c : boolean;
+      -- With ack_c, the region never acknowledges: every request is
+      -- withdrawn after a while, and must have changed nothing
+      never_ack_c : boolean;
+      -- Probability for a request to be withdrawn early (cancel)
+      cancel_c : real;
+      in_policy_c, out_policy_c : nsl_isolation.decoupler.stream_policy_t;
+      -- Region is a pipeline (output starts before the input packet
+      -- ends, no buffer) rather than store-and-forward
+      pipelined_c : boolean;
       -- Probability for the consumer to stall a cycle
       stall_c : real;
-      -- Expectations
-      lossless_c : boolean;
-      truncations_c : boolean
+      -- Expectation
+      lossless_c : boolean
       );
     port(
       clock_i : in std_ulogic;
@@ -36,17 +45,21 @@ use nsl_data.endian.all;
 use nsl_simulation.assertions.all;
 use nsl_simulation.logging.all;
 use nsl_logic.bool.all;
+use nsl_isolation.decoupler.all;
 
 -- Packets go from producer, through a gate, a region, a gate, to a
--- consumer. The region is a store-and-forward copy: it takes a whole
--- packet, then sends it. With ack_c, it honours shutdown: no new
+-- consumer. The region is a store-and-forward copy (it takes a whole
+-- packet, then sends it) or a pipeline (output starts before the input
+-- packet ends, no buffer). With ack_c, it honours shutdown: no new
 -- packet once asked, acknowledges when empty. In reset, it offers junk
 -- and accepts everything, as a partition under reconfiguration could.
 --
--- The region is decoupled at random times. The consumer checks that
--- every packet it gets is a whole one, or the start of one ended by a
--- closing beat (last, no keep) after a forced cut. Packets are never
--- duplicated nor reordered. With lossless_c, none is lost either.
+-- The region is decoupled at random times, as a driver would: request,
+-- wait for decoupled, release. Some requests are withdrawn before
+-- (cancel). The consumer checks that every packet it gets is a whole
+-- one: packets are never cut, duplicated nor reordered. With
+-- lossless_c, none is lost either. Decoupling never takes long:
+-- boundaries always come.
 --
 -- A stream without last goes from a second producer to a second
 -- consumer through a gate of the same region (no logic between): no
@@ -58,11 +71,13 @@ entity decoupler_bench is
   generic(
     name_c : string;
     cycle_count_c : positive;
-    timeout_cycles_c : natural;
     ack_c : boolean;
+    never_ack_c : boolean;
+    cancel_c : real;
+    in_policy_c, out_policy_c : nsl_isolation.decoupler.stream_policy_t;
+    pipelined_c : boolean;
     stall_c : real;
-    lossless_c : boolean;
-    truncations_c : boolean
+    lossless_c : boolean
     );
   port(
     clock_i : in std_ulogic;
@@ -80,7 +95,6 @@ architecture beh of decoupler_bench is
   constant max_length_c : positive := 12;
   constant cut_count_c : natural := 150;
   constant tail_packets_c : natural := 20;
-  constant gates_c : natural := 4;
 
   -- Packet p, beat i of n: bytes p (16 bits LE), i, n
   function beat(p, i, n : natural) return master_t
@@ -103,9 +117,14 @@ architecture beh of decoupler_bench is
   signal reset_n_s : std_ulogic := '0';
   signal decouple_s : std_ulogic := '0';
   signal decoupled_s, region_reset_n_s : std_ulogic;
-  signal shutdown_s, gate_decouple_s, force_s : std_ulogic;
+  signal shutdown_s, decouple_in_s, decouple_out_s : std_ulogic;
   signal ack_s : std_ulogic_vector(0 to 0);
-  signal closed_s, truncated_s : std_ulogic_vector(0 to gates_c-1);
+  -- in_gate, raw_gate, no_ready_gate
+  signal closed_in_s : std_ulogic_vector(0 to 2);
+  -- out_gate
+  signal closed_out_s : std_ulogic_vector(0 to 0);
+  signal cancels_s, completed_s : natural := 0;
+  signal region_shutdown_s : std_ulogic;
 
   -- Static side of gates
   signal in_s, out_s : bus_t;
@@ -124,7 +143,6 @@ architecture beh of decoupler_bench is
   signal region_flags_s, flags_s : std_ulogic_vector(3 downto 0);
   signal region_irq_n_s, irq_n_s : std_ulogic;
 
-  signal truncations_s, forced_s : natural := 0;
   -- Resets of everything during traffic: gates lose their state, so
   -- packets may break there
   signal resets_s : natural := 0;
@@ -133,7 +151,9 @@ begin
 
   reset_and_cuts: process
     variable seed1 : positive := 42;
-    variable seed2 : positive := cycle_count_c + timeout_cycles_c;
+    variable seed2 : positive := cycle_count_c + 17;
+    variable u : real;
+    variable cancels : natural := 0;
 
     procedure cycles(low, high : natural)
     is
@@ -162,10 +182,23 @@ begin
         log_info(name_c & ": cut " & integer'image(i));
       end if;
       decouple_s <= '1';
-      case i mod 3 is
-        when 0 => cycles(1, 1);
-        when others => cycles(1, 60);
-      end case;
+      uniform(seed1, seed2, u);
+      if never_ack_c or u < cancel_c then
+        -- Give up after a while: as a driver timing out
+        if never_ack_c then
+          cycles(50, 300);
+        else
+          cycles(1, 40);
+        end if;
+        if decoupled_s = '0' then
+          cancels := cancels + 1;
+          cancels_s <= cancels;
+        end if;
+      else
+        wait until decoupled_s = '1' for 20 us;
+        wait until falling_edge(clock_i);
+        cycles(1, 60);
+      end if;
       decouple_s <= '0';
 
       -- Reset during activity
@@ -222,7 +255,7 @@ begin
     variable rx : master_t;
     variable p, i, n, prev_p : integer := -1;
     variable in_packet : boolean := false;
-    variable lost, truncated, whole, broken, resets, expected : natural := 0;
+    variable lost, whole, broken, resets, expected : natural := 0;
     variable done : boolean := false;
   begin
     done_o(0) <= '0';
@@ -233,18 +266,9 @@ begin
     loop
       receive(cfg_c, clock_i, out_s.m, out_s.s, rx);
 
-      if keep(cfg_c, rx) = "0000" then
-        -- Closing beat of a cut packet
-        assert in_packet report name_c & ": closing beat outside of a packet"
-          severity failure;
-        assert is_last(cfg_c, rx) report name_c & ": closing beat without last"
-          severity failure;
-        assert_equal(name_c & ": closing beat id", rx.id, beat(p, 0, 1).id, failure);
-        assert_equal(name_c & ": closing beat dest", rx.dest, beat(p, 0, 1).dest, failure);
-        truncated := truncated + 1;
-        in_packet := false;
-        resets := resets_s;
-      else
+      assert keep(cfg_c, rx) /= "0000"
+        report name_c & ": empty beat" severity failure;
+      if true then
         p := to_integer(from_le(bytes(cfg_c, rx)(0 to 1)));
         i := to_integer(unsigned(bytes(cfg_c, rx)(2)));
         assert_equal(name_c & ": beat",
@@ -299,32 +323,29 @@ begin
     end loop;
 
     if lossless_c then
-      assert lost = 0 and truncated = 0
-        report name_c & ": " & integer'image(lost) & " packets lost, "
-        & integer'image(truncated) & " truncated"
+      assert lost = 0
+        report name_c & ": " & integer'image(lost) & " packets lost"
         severity failure;
-    end if;
-    if truncations_c then
-      assert truncated /= 0 report name_c & ": no packet was ever truncated"
-        severity failure;
-    else
-      assert truncated = 0 report name_c & ": packets truncated" severity failure;
     end if;
     assert broken <= 3 * (resets_s + 1)
       report name_c & ": " & integer'image(broken) & " packets broken for "
       & integer'image(resets_s) & " resets"
       severity failure;
     log_info(name_c & ": packets " & integer'image(whole) & " whole, "
-             & integer'image(truncated) & " truncated, "
              & integer'image(lost) & " lost, " & integer'image(broken)
-             & " broken by resets, forced cuts "
-             & integer'image(forced_s));
+             & " broken by resets; decouplings " & integer'image(completed_s)
+             & ", cancelled " & integer'image(cancels_s));
 
     done_o(0) <= '1';
     wait;
   end process;
 
-  region: process(clock_i, region_reset_n_s, shutdown_s) is
+  -- What the region sees of shutdown: a region that never acknowledges
+  -- ignores it
+  region_shutdown_s <= '0' when never_ack_c else shutdown_s;
+
+  store_and_forward: if not pipelined_c generate
+  region: process(clock_i, region_reset_n_s, region_shutdown_s) is
     type beats_t is array(0 to max_length_c) of master_t;
     type state_t is (ST_IDLE, ST_RECV, ST_SEND);
     variable state : state_t := ST_IDLE;
@@ -369,7 +390,7 @@ begin
 
       case state is
         when ST_IDLE =>
-          region_in_s.s <= accept(cfg_c, not ack_c or shutdown_s = '0');
+          region_in_s.s <= accept(cfg_c, not ack_c or region_shutdown_s = '0');
           region_out_s.m <= transfer_defaults(cfg_c);
         when ST_RECV =>
           region_in_s.s <= accept(cfg_c, true);
@@ -378,9 +399,64 @@ begin
           region_in_s.s <= accept(cfg_c, false);
           region_out_s.m <= buf(index);
       end case;
-      ack_s(0) <= to_logic(state = ST_IDLE and shutdown_s = '1');
+      ack_s(0) <= to_logic(state = ST_IDLE and region_shutdown_s = '1');
     end if;
   end process;
+  end generate;
+
+  -- Pipeline of depth_c stages: a beat goes out depth_c cycles after it
+  -- came in, the whole pipeline stalls while the output waits.
+  pipeline: if pipelined_c generate
+    constant depth_c : positive := 3;
+    type stages_t is array(0 to depth_c-1) of master_t;
+    signal stages : stages_t;
+    signal in_packet, stall : boolean;
+  begin
+    stall <= stages(depth_c-1).valid = '1' and region_out_s.s.ready = '0';
+
+    regs: process(clock_i, region_reset_n_s) is
+    begin
+      if region_reset_n_s = '0' then
+        stages <= (others => transfer_defaults(cfg_c));
+        in_packet <= false;
+      elsif rising_edge(clock_i) then
+        if not stall then
+          stages(1 to depth_c-1) <= stages(0 to depth_c-2);
+          stages(0) <= transfer_defaults(cfg_c);
+          if region_in_s.m.valid = '1' and region_in_s.s.ready = '1' then
+            stages(0) <= region_in_s.m;
+            in_packet <= region_in_s.m.last = '0';
+          end if;
+        end if;
+      end if;
+    end process;
+
+    outputs: process(region_reset_n_s, clock_i, stall, in_packet, region_shutdown_s, stages) is
+      variable junk : natural := 0;
+      variable empty : boolean;
+    begin
+      if region_reset_n_s = '0' then
+        if rising_edge(clock_i) then
+          junk := junk + 1;
+        end if;
+        region_in_s.s <= accept(cfg_c, true);
+        region_out_s.m <= transfer(cfg_c, beat(junk mod 1000, 3, 7), force_last => true,
+                                   last => junk mod 3 = 0);
+        ack_s(0) <= '0';
+      else
+        empty := true;
+        for i in stages'range loop
+          if stages(i).valid = '1' then
+            empty := false;
+          end if;
+        end loop;
+        region_in_s.s <= accept(cfg_c, not stall
+                                and (in_packet or not ack_c or region_shutdown_s = '0'));
+        region_out_s.m <= stages(depth_c-1);
+        ack_s(0) <= to_logic(region_shutdown_s = '1' and empty and not in_packet);
+      end if;
+    end process;
+  end generate;
 
   raw_producer: process
     variable seed1 : positive := 3;
@@ -444,8 +520,10 @@ begin
       beat : master_t;
     end record;
     variable static_out, region_in : point_t := (false, false, transfer_defaults(cfg_c));
-    variable reset_cycles, release_cycles, cuts, forced : natural := 0;
-    variable was_reset, was_decoupled, was_forced : boolean := false;
+    variable reset_cycles, release_cycles, cuts, closing : natural := 0;
+    variable was_reset, was_decoupled, reported, never_isolated : boolean := false;
+    variable decoupled_total, closing_total, total : natural := 0;
+    variable decouple_seen : std_ulogic := '0';
 
     -- A beat shown is held until taken, or withdrawn between packets
     procedure check(what : string; variable pt : inout point_t;
@@ -490,12 +568,59 @@ begin
 
     if region_reset_n_s = '0' then
       assert_equal(name_c & ": decoupled while region in reset", decoupled_s, '1', failure);
-      assert_equal(name_c & ": streams closed or forced while region in reset",
-                   gate_decouple_s, '1', failure);
+      assert_equal(name_c & ": inputs closed while region in reset",
+                   closed_in_s, std_ulogic_vector'("111"), failure);
+      assert_equal(name_c & ": output closed while region in reset",
+                   closed_out_s, std_ulogic_vector'("1"), failure);
+    end if;
+
+    -- The region is only reset on a request that was not withdrawn
+    if region_reset_n_s = '0' and not was_reset and reset_n_s = '1' then
+      -- As the sequencer saw it, on the edge before
+      assert_equal(name_c & ": region reset without a request", decouple_seen, '1', failure);
+    end if;
+    decouple_seen := decouple_s;
+
+    -- Coupled means open: a sender may go as soon as decoupled falls
+    -- (a gate dropping a packet drops it to its end)
+    if decoupled_s = '0' and was_decoupled and reset_n_s = '1' then
+      assert_equal(name_c & ": inputs open once coupled", closed_in_s(1 to 2), std_ulogic_vector'("00"), failure);
+      if in_policy_c = STREAM_HOLD then
+        assert_equal(name_c & ": input open once coupled", closed_in_s(0), '0', failure);
+      end if;
+      if out_policy_c = STREAM_HOLD then
+        assert_equal(name_c & ": output open once coupled", closed_out_s(0), '0', failure);
+      end if;
+    end if;
+
+    -- Outputs close once the inputs are closed
+    if decouple_out_s = '1' and reset_n_s = '1' then
+      assert_equal(name_c & ": output closing with inputs open",
+                   closed_in_s, std_ulogic_vector'("111"), failure);
+    end if;
+
+    -- Shutdown first, gates once acknowledged
+    if ack_c and decouple_in_s = '1' and decoupled_s = '0' and reset_n_s = '1' then
+      assert_equal(name_c & ": closing before acknowledge", ack_s(0), '1', failure);
+    end if;
+    if never_ack_c and decoupled_s = '0' then
+      assert_equal(name_c & ": gates closed without acknowledge", decouple_in_s, '0', failure);
+    end if;
+
+    -- Policies, as seen from the upstream side
+    if reset_n_s = '1' and closed_in_s(0) = '1' then
+      assert_equal(name_c & ": closed input gate policy",
+                   in_s.s.ready, to_logic(in_policy_c = nsl_isolation.decoupler.STREAM_DROP),
+                   failure);
+    end if;
+    if reset_n_s = '1' and closed_out_s(0) = '1' then
+      assert_equal(name_c & ": closed output gate policy",
+                   region_out_s.s.ready, to_logic(out_policy_c = nsl_isolation.decoupler.STREAM_DROP),
+                   failure);
     end if;
 
     assert_equal(name_c & ": no ready: valid only when open",
-                 no_ready_out_s.m.valid, not closed_s(3), failure);
+                 no_ready_out_s.m.valid, not closed_in_s(2), failure);
 
     if decoupled_s = '1' then
       assert_equal(name_c & ": flags at rest", flags_s, std_ulogic_vector'("0110"), failure);
@@ -505,13 +630,15 @@ begin
       assert_equal(name_c & ": irq_n passed", irq_n_s, region_irq_n_s, failure);
     end if;
 
-    if force_s = '1' then
-      assert_equal(name_c & ": region runs while forcing", region_reset_n_s, '1', failure);
-      assert not was_forced report name_c & ": force longer than a cycle" severity failure;
-      forced := forced + 1;
-      forced_s <= forced;
+    -- Decoupling never stalls: boundaries always come (the shutdown
+    -- phase of a region that never acknowledges aside)
+    if decouple_s = '1' and decoupled_s = '0' and reset_n_s = '1' and not never_ack_c then
+      closing := closing + 1;
+      assert closing < 1500
+        report name_c & ": stuck closing for 1500 cycles" severity failure;
+    else
+      closing := 0;
     end if;
-    was_forced := force_s = '1';
 
     -- Durations
     if region_reset_n_s = '0' then
@@ -526,9 +653,24 @@ begin
       if decoupled_s = '1' then
         release_cycles := release_cycles + 1;
       elsif was_decoupled then
-        assert_equal(name_c & ": release cycles", release_cycles, cycle_count_c, failure);
+        assert_equal(name_c & ": release cycles", release_cycles, cycle_count_c + 1, failure);
         cuts := cuts + 1;
+        completed_s <= cuts;
       end if;
+    end if;
+
+    if decoupled_s = '1' then
+      decoupled_total := decoupled_total + 1;
+    end if;
+    if decouple_s = '1' and decoupled_s = '0' then
+      closing_total := closing_total + 1;
+    end if;
+    total := total + 1;
+    if cuts_done_s and not reported then
+      reported := true;
+      log_info(name_c & ": decouplings completed " & integer'image(cuts)
+               & ", cycles " & integer'image(total) & ", decoupled "
+               & integer'image(decoupled_total) & ", closing " & integer'image(closing_total));
     end if;
 
     was_reset := region_reset_n_s = '0';
@@ -539,9 +681,18 @@ begin
   begin
     done_o(2) <= '0';
     wait until cuts_done_s;
-    if timeout_cycles_c /= 0 and not truncations_c then
-      assert forced_s = 0
-        report name_c & ": " & integer'image(forced_s) & " forced cuts" severity failure;
+    wait for 1 us;
+    if never_ack_c then
+      -- Only the decoupling of resets: requests never went through
+      assert completed_s <= resets_s + 1
+        report name_c & ": decoupled without acknowledge" severity failure;
+    else
+      assert completed_s > cut_count_c / 3
+        report name_c & ": only " & integer'image(completed_s) & " decouplings"
+        severity failure;
+    end if;
+    if cancel_c > 0.0 or never_ack_c then
+      assert cancels_s > 0 report name_c & ": nothing cancelled" severity failure;
     end if;
     done_o(2) <= '1';
     wait;
@@ -550,8 +701,8 @@ begin
   sequencer: nsl_isolation.decoupler.decoupler_sequencer
     generic map(
       cycle_count_c => cycle_count_c,
-      timeout_cycles_c => timeout_cycles_c,
-      closed_count_c => gates_c,
+      in_count_c => 3,
+      out_count_c => 1,
       ack_count_c => boolean'pos(ack_c)
       )
     port map(
@@ -562,23 +713,22 @@ begin
       region_reset_n_o => region_reset_n_s,
       shutdown_o => shutdown_s,
       ack_i => ack_s(0 to boolean'pos(ack_c) - 1),
-      decouple_o => gate_decouple_s,
-      force_o => force_s,
-      closed_i => closed_s
+      decouple_in_o => decouple_in_s,
+      closed_in_i => closed_in_s,
+      decouple_out_o => decouple_out_s,
+      closed_out_i => closed_out_s
       );
 
   in_gate: nsl_isolation.decoupler.axi4_stream_decoupler
     generic map(
       config_c => cfg_c,
-      in_from_region_c => false
+      policy_c => in_policy_c
       )
     port map(
       clock_i => clock_i,
       reset_n_i => reset_n_s,
-      decouple_i => gate_decouple_s,
-      force_i => force_s,
-      closed_o => closed_s(0),
-      truncated_o => truncated_s(0),
+      decouple_i => decouple_in_s,
+      closed_o => closed_in_s(0),
       in_i => in_s.m,
       in_o => in_s.s,
       out_o => region_in_s.m,
@@ -588,33 +738,31 @@ begin
   out_gate: nsl_isolation.decoupler.axi4_stream_decoupler
     generic map(
       config_c => cfg_c,
-      in_from_region_c => true
+      policy_c => out_policy_c
       )
     port map(
       clock_i => clock_i,
       reset_n_i => reset_n_s,
-      decouple_i => gate_decouple_s,
-      force_i => force_s,
-      closed_o => closed_s(1),
-      truncated_o => truncated_s(1),
+      upstream_reset_n_i => region_reset_n_s,
+      decouple_i => decouple_out_s,
+      closed_o => closed_out_s(0),
       in_i => region_out_s.m,
       in_o => region_out_s.s,
       out_o => out_s.m,
       out_i => out_s.s
       );
 
+  -- Static to static, through the boundary: held, never lost
   raw_gate: nsl_isolation.decoupler.axi4_stream_decoupler
     generic map(
       config_c => raw_cfg_c,
-      in_from_region_c => false
+      policy_c => nsl_isolation.decoupler.STREAM_HOLD
       )
     port map(
       clock_i => clock_i,
       reset_n_i => reset_n_s,
-      decouple_i => gate_decouple_s,
-      force_i => force_s,
-      closed_o => closed_s(2),
-      truncated_o => truncated_s(2),
+      decouple_i => decouple_in_s,
+      closed_o => closed_in_s(1),
       in_i => raw_in_s.m,
       in_o => raw_in_s.s,
       out_o => raw_out_s.m,
@@ -627,30 +775,18 @@ begin
   no_ready_gate: nsl_isolation.decoupler.axi4_stream_decoupler
     generic map(
       config_c => no_ready_cfg_c,
-      in_from_region_c => false
+      policy_c => nsl_isolation.decoupler.STREAM_HOLD
       )
     port map(
       clock_i => clock_i,
       reset_n_i => reset_n_s,
-      decouple_i => gate_decouple_s,
-      force_i => force_s,
-      closed_o => closed_s(3),
-      truncated_o => truncated_s(3),
+      decouple_i => decouple_in_s,
+      closed_o => closed_in_s(2),
       in_i => no_ready_in_s.m,
       in_o => no_ready_in_s.s,
       out_o => no_ready_out_s.m,
       out_i => no_ready_out_s.s
       );
-
-  -- Truncations reported by gates: only on forced cuts, never by the
-  -- stream without last
-  truncation_check: process
-  begin
-    wait until rising_edge(clock_i);
-    if truncated_s /= "0000" then
-      assert_equal(name_c & ": raw stream truncated", truncated_s(2), '0', failure);
-    end if;
-  end process;
 
   region_signals: process(clock_i) is
     variable count : unsigned(4 downto 0) := (others => '0');
