@@ -19,6 +19,8 @@ read here::
         mode: in 4                  # std_ulogic_vector(3 downto 0)
         irq_n:  {direction: out, rest: 1}
         status: {direction: out, width: 8, rest: "10100101"}
+        regs: {axi4-mm: slave, address_width: 12, data_bus_width: 32}
+        dma:  {axi4-mm: master, address_width: 32, data_bus_width: 64, id_width: 1, max_length: 16, burst: true}
 
 Directions are seen from the module. The map form of a port gives its
 direction, its width for a std_ulogic_vector (``type`` may be given,
@@ -36,6 +38,17 @@ then withdraws the request to give up. Every stream port says what its
 closed gate does with what comes from upstream, ``decoupled: hold``
 (upstream waits) or ``decoupled: drop`` (whole packets discarded), with
 no default.
+
+AXI4-MM ports, ``{axi4-mm: slave|master, address_width: 15,
+data_bus_width: 32}``, give the role of the module (slave: the static
+design addresses the module; master: the module addresses the static
+design). Other keys, as nsl_amba.axi4_mm.config: ``user_width``,
+``id_width``, ``max_length`` (1 for AXI4-Lite, the default), and the
+booleans ``size``, ``region``, ``qos``, ``cache``, ``burst``, ``lock``.
+Their gates close between transactions, once every one in flight is
+answered: requests already shown are always taken. A closed slave gate
+answers new requests itself (SLVERR, read data 0), a closed master gate
+holds the module's requests (its ready low): no policy key.
 
 With ``shutdown: true``, the module gets ``shutdown_i`` and
 ``shutdown_ack_o``. Once shutdown_i is high, it starts no new packet,
@@ -65,7 +78,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
-__all__ = ["Interface", "InterfaceError", "Port", "Stream"]
+__all__ = ["Interface", "InterfaceError", "Mm", "Port", "Stream"]
 
 _NAME = re.compile(r"[a-z][a-z0-9]*(_[a-z0-9]+)*")
 _RESERVED = {"clock", "reset_n", "ctrl", "decouple", "decoupled", "rm",
@@ -171,15 +184,129 @@ class Stream:
 
 
 @dataclass(frozen=True)
+class Mm:
+    """AXI4-MM options, those of nsl_amba.axi4_mm.config()"""
+    address_width: int
+    data_bus_width: int
+    user_width: int = 0
+    id_width: int = 0
+    max_length: int = 1
+    size: bool = False
+    region: bool = False
+    qos: bool = False
+    cache: bool = False
+    burst: bool = False
+    lock: bool = False
+
+    @classmethod
+    def parse(cls, where: str, data: dict) -> "Mm":
+        for key in ("address_width", "data_bus_width"):
+            if key not in data:
+                raise InterfaceError(f"{where}: missing '{key}'")
+        mm = cls(
+            address_width=_natural(where, data, "address_width", 0, 64),
+            data_bus_width=_natural(where, data, "data_bus_width", 0, 1024),
+            user_width=_natural(where, data, "user_width", 0, 64),
+            id_width=_natural(where, data, "id_width", 0, 32),
+            max_length=_natural(where, data, "max_length", 1, 256),
+            size=_flag(where, data, "size", False),
+            region=_flag(where, data, "region", False),
+            qos=_flag(where, data, "qos", False),
+            cache=_flag(where, data, "cache", False),
+            burst=_flag(where, data, "burst", False),
+            lock=_flag(where, data, "lock", False),
+        )
+        if not mm.address_width:
+            raise InterfaceError(f"{where}: 'address_width' must be positive")
+        bus = mm.data_bus_width
+        if bus < 8 or bus % 8 or (bus // 8) & (bus // 8 - 1):
+            raise InterfaceError(f"{where}: 'data_bus_width' must be 8 bits times a "
+                                 f"power of two")
+        if not mm.max_length or mm.max_length & (mm.max_length - 1):
+            raise InterfaceError(f"{where}: 'max_length' must be a power of two")
+        return mm
+
+    @property
+    def len_width(self) -> int:
+        return (self.max_length - 1).bit_length()
+
+    def config(self) -> str:
+        """VHDL expression of the configuration"""
+        args = [f"address_width => {self.address_width}",
+                f"data_bus_width => {self.data_bus_width}"]
+        for key in ("user_width", "id_width"):
+            if getattr(self, key):
+                args.append(f"{key} => {getattr(self, key)}")
+        if self.max_length != 1:
+            args.append(f"max_length => {self.max_length}")
+        for key in ("size", "region", "qos", "cache", "burst", "lock"):
+            if getattr(self, key):
+                args.append(f"{key} => true")
+        return f"nsl_amba.axi4_mm.config({', '.join(args)})"
+
+    def fields(self) -> list[tuple[str, str, Optional[int]]]:
+        """Flat signals, as the NSL MM packers name them: (name, direction
+        from the master, width or None)
+
+        Only those the configuration has. Width is in bits, None for a
+        scalar.
+        """
+        burst = self.burst and self.len_width != 0
+        fields: list[tuple[str, str, Optional[int]]] = []
+        for ch in ("aw", "ar"):
+            if self.id_width:
+                fields.append((f"{ch}id", "out", self.id_width))
+            fields.append((f"{ch}addr", "out", self.address_width))
+            if self.len_width:
+                fields.append((f"{ch}len", "out", self.len_width))
+            for key, name, width in (("size", "size", 3), ("burst", "burst", 2),
+                                     ("lock", "lock", 1), ("cache", "cache", 4)):
+                if (burst if key == "burst" else getattr(self, key)):
+                    fields.append((f"{ch}{name}", "out", width))
+            fields.append((f"{ch}prot", "out", 3))
+            for key, width in (("qos", 4), ("region", 4)):
+                if getattr(self, key):
+                    fields.append((f"{ch}{key}", "out", width))
+            if self.user_width:
+                fields.append((f"{ch}user", "out", self.user_width))
+            fields += [(f"{ch}valid", "out", None), (f"{ch}ready", "in", None)]
+            if ch == "aw":
+                fields += [("wdata", "out", self.data_bus_width),
+                           ("wstrb", "out", self.data_bus_width // 8)]
+                if self.len_width:
+                    fields.append(("wlast", "out", None))
+                if self.user_width:
+                    fields.append(("wuser", "out", self.user_width))
+                fields += [("wvalid", "out", None), ("wready", "in", None)]
+                if self.id_width:
+                    fields.append(("bid", "in", self.id_width))
+                fields.append(("bresp", "in", 2))
+                if self.user_width:
+                    fields.append(("buser", "in", self.user_width))
+                fields += [("bvalid", "in", None), ("bready", "out", None)]
+        if self.id_width:
+            fields.append(("rid", "in", self.id_width))
+        fields += [("rdata", "in", self.data_bus_width), ("rresp", "in", 2)]
+        if self.len_width:
+            fields.append(("rlast", "in", None))
+        if self.user_width:
+            fields.append(("ruser", "in", self.user_width))
+        fields += [("rvalid", "in", None), ("rready", "out", None)]
+        return fields
+
+
+@dataclass(frozen=True)
 class Port:
     """A port of the partition
 
     Attributes:
         name: Port name, prefix of the flat signals
-        kind: axi4-stream, std_ulogic or std_ulogic_vector
-        direction: in or out, seen from the module
+        kind: axi4-stream, axi4-mm, std_ulogic or std_ulogic_vector
+        direction: in or out, seen from the module. For axi4-mm, in is a
+            slave (requests go in), out a master.
         width: Width of a std_ulogic_vector
         stream: Options of an axi4-stream
+        mm: Options of an axi4-mm
         rest: Value of an output while the module is decoupled, as bits
             most significant first, None for all zeros
     """
@@ -189,8 +316,14 @@ class Port:
     width: int = 0
     stream: Optional[Stream] = None
     rest: Optional[str] = None
+    mm: Optional[Mm] = None
 
-    KINDS = ("axi4-stream", "std_ulogic", "std_ulogic_vector")
+    KINDS = ("axi4-stream", "axi4-mm", "std_ulogic", "std_ulogic_vector")
+
+    @property
+    def gated(self) -> bool:
+        """Has a gate closing at boundaries (packets, transactions)"""
+        return self.stream is not None or self.mm is not None
 
     _SHORT = re.compile(r"(in|out)(?:\s+([0-9]+))?")
 
@@ -212,6 +345,17 @@ class Port:
                                      f"without 'type' nor 'direction'")
             data = dict(data)
             return {"type": "axi4-stream", "direction": data.pop("axi4-stream"), **data}
+        if isinstance(data, dict) and "axi4-mm" in data:
+            if "type" in data or "direction" in data:
+                raise InterfaceError(f"{where}: 'axi4-mm' gives the role, "
+                                     f"without 'type' nor 'direction'")
+            data = dict(data)
+            role = data.pop("axi4-mm")
+            if role not in ("slave", "master"):
+                raise InterfaceError(f"{where}: 'axi4-mm' must be slave or master, "
+                                     f"the role of the module")
+            return {"type": "axi4-mm", "direction": "in" if role == "slave" else "out",
+                    **data}
         if isinstance(data, dict) and "type" not in data:
             return {"type": "std_ulogic_vector" if "width" in data else "std_ulogic", **data}
         return data
@@ -251,6 +395,7 @@ class Port:
                                  f"seen from the module")
         known = {"type", "direction"} | {
             "axi4-stream": set(Stream.__dataclass_fields__),
+            "axi4-mm": set(Mm.__dataclass_fields__),
             "std_ulogic": {"rest"},
             "std_ulogic_vector": {"width", "rest"},
         }[kind]
@@ -260,6 +405,8 @@ class Port:
                                  f"{', '.join(sorted(map(str, unknown)))}")
         if kind == "axi4-stream":
             return cls(name, kind, direction, stream=Stream.parse(where, data))
+        if kind == "axi4-mm":
+            return cls(name, kind, direction, mm=Mm.parse(where, data))
         width = 0
         if kind == "std_ulogic_vector":
             if "width" not in data:
@@ -398,13 +545,14 @@ class Interface:
         mode, type)"""
         ports = []
         for port in self.ports:
-            if port.stream is not None:
+            if port.gated:
+                pkg = "axi4_stream" if port.stream is not None else "axi4_mm"
                 if port.direction == "in":
-                    ports += [(f"{port.name}_i", "in", "nsl_amba.axi4_stream.master_t"),
-                              (f"{port.name}_o", "out", "nsl_amba.axi4_stream.slave_t")]
+                    ports += [(f"{port.name}_i", "in", f"nsl_amba.{pkg}.master_t"),
+                              (f"{port.name}_o", "out", f"nsl_amba.{pkg}.slave_t")]
                 else:
-                    ports += [(f"{port.name}_o", "out", "nsl_amba.axi4_stream.master_t"),
-                              (f"{port.name}_i", "in", "nsl_amba.axi4_stream.slave_t")]
+                    ports += [(f"{port.name}_o", "out", f"nsl_amba.{pkg}.master_t"),
+                              (f"{port.name}_i", "in", f"nsl_amba.{pkg}.slave_t")]
             else:
                 suffix = "_i" if port.direction == "in" else "_o"
                 type_ = ("std_ulogic" if port.kind == "std_ulogic"
@@ -422,3 +570,8 @@ class Interface:
     @property
     def streams(self) -> list[Port]:
         return [p for p in self.ports if p.stream is not None]
+
+    @property
+    def gated(self) -> list[Port]:
+        """Ports with a gate: streams and AXI4-MM ports"""
+        return [p for p in self.ports if p.gated]

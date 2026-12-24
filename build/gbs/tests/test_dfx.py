@@ -7,7 +7,7 @@ import pytest
 import yaml
 
 from gbs.plugin.nsl.dfx import vhdl
-from gbs.plugin.nsl.dfx.description import Interface, InterfaceError, Stream
+from gbs.plugin.nsl.dfx.description import Interface, InterfaceError, Mm, Stream
 from gbs.plugin.nsl.dfx.repository import (DESCRIPTION_TYPE, PLATFORM_TYPE,
                                            DfxPartitionLoader)
 from gbs.repository.loader import LoadError
@@ -111,6 +111,18 @@ def test_module_defaults_to_entity_name():
     (dict(control="none", ports={"a": {"axi4-stream": "in", "bytes": 1, "decoupled": "hold"}}),
      "'decoupled' needs a decoupler"),
     (dict(ports={"shutdown_ack": "out"}), "reserved"),
+    (dict(ports={"a": {"axi4-mm": "in", "address_width": 8, "data_bus_width": 32}}),
+     "slave or master"),
+    (dict(ports={"a": {"axi4-mm": "slave", "data_bus_width": 32}}),
+     "missing 'address_width'"),
+    (dict(ports={"a": {"axi4-mm": "slave", "address_width": 8, "data_bus_width": 24}}),
+     "power of two"),
+    (dict(ports={"a": {"axi4-mm": "slave", "address_width": 8, "data_bus_width": 32,
+                       "max_length": 12}}), "'max_length' must be a power of two"),
+    (dict(ports={"a": {"axi4-mm": "slave", "address_width": 8, "data_bus_width": 32,
+                       "decoupled": "hold"}}), "unknown keys for axi4-mm: decoupled"),
+    (dict(ports={"a": {"axi4-mm": "slave", "direction": "in", "address_width": 8,
+                       "data_bus_width": 32}}), "gives the role"),
 ])
 def test_parse_errors(changes, message):
     with pytest.raises(InterfaceError, match=message):
@@ -123,6 +135,97 @@ def test_stream_config_and_fields():
     assert stream.config() == ("nsl_amba.axi4_stream.config(bytes => 2, user => 2, "
                                "keep => true, ready => false)")
     assert [f for f, _, _ in stream.fields()] == ["tvalid", "tdata", "tkeep", "tuser"]
+
+
+MM = """
+library: accel
+entity: accel_rp
+ports:
+  in:   {axi4-stream: in, bytes: 3, last: true, decoupled: hold}
+  regs: {axi4-mm: slave, address_width: 8, data_bus_width: 32}
+  out:  {axi4-stream: out, bytes: 3, last: true, decoupled: hold}
+  dma:  {axi4-mm: master, address_width: 12, data_bus_width: 64, id_width: 2,
+         max_length: 16, burst: true}
+"""
+
+
+def test_mm_config_and_fields():
+    lite = Mm(address_width=8, data_bus_width=32)
+    full = Mm(address_width=12, data_bus_width=64, id_width=2, max_length=16, burst=True)
+
+    assert lite.config() == ("nsl_amba.axi4_mm.config(address_width => 8, "
+                             "data_bus_width => 32)")
+    assert full.config() == ("nsl_amba.axi4_mm.config(address_width => 12, "
+                             "data_bus_width => 64, id_width => 2, max_length => 16, "
+                             "burst => true)")
+    assert [f for f, _, _ in lite.fields()] == [
+        "awaddr", "awprot", "awvalid", "awready", "wdata", "wstrb", "wvalid", "wready",
+        "bresp", "bvalid", "bready", "araddr", "arprot", "arvalid", "arready",
+        "rdata", "rresp", "rvalid", "rready"]
+    assert ("awlen", "out", 4) in full.fields() and ("rid", "in", 2) in full.fields()
+    assert ("wdata", "out", 64) in full.fields() and ("wstrb", "out", 8) in full.fields()
+    assert ("wlast", "out", None) in full.fields() and ("awburst", "out", 2) in full.fields()
+
+
+def test_mm_ports_parse():
+    i = interface(MM)
+
+    regs, dma = i.ports[1], i.ports[3]
+    assert (regs.kind, regs.direction, dma.direction) == ("axi4-mm", "in", "out")
+    assert dma.mm == Mm(address_width=12, data_bus_width=64, id_width=2, max_length=16,
+                        burst=True)
+    assert [p.name for p in i.gated] == ["in", "regs", "out", "dma"]
+
+
+def test_mm_module_and_black_box_ports():
+    files = vhdl.files(interface(MM), "x.yaml")
+
+    module = port_clause(files["accel_rp_pkg.vhd"], "accel_rp_module")
+    assert ("regs_i", "in", "nsl_amba.axi4_mm.master_t") in module
+    assert ("regs_o", "out", "nsl_amba.axi4_mm.slave_t") in module
+    assert ("dma_o", "out", "nsl_amba.axi4_mm.master_t") in module
+    assert ("dma_i", "in", "nsl_amba.axi4_mm.slave_t") in module
+    component = port_clause(files["accel_rp_pkg.vhd"], "accel_rp_rm")
+    assert component == port_clause(files["accel_rp_rm.vhd"], "accel_rp_rm")
+    # Slave port: the static design is the master
+    assert ("regs_awaddr", "in", "std_logic_vector(7 downto 0)") in component
+    assert ("regs_rdata", "out", "std_logic_vector(31 downto 0)") in component
+    # Master port: the module is
+    assert ("dma_awid", "out", "std_logic_vector(1 downto 0)") in component
+    assert ("dma_rlast", "in", "std_logic") in component
+    assert not any(n.startswith("regs_awlen") for n, _, _ in component)
+
+
+def test_mm_gates_and_packers():
+    text = vhdl.files(interface(MM), "x.yaml")["accel_rp.vhd"]
+
+    assert re.search(r"regs_gate : nsl_isolation\.decoupler\.axi4_mm_decoupler.*?"
+                     r"policy_c => nsl_isolation\.decoupler\.MM_ERROR\).*?"
+                     r"decouple_i => decouple_in_s,\s+closed_o\s+=> closed_in_s\(1\)",
+                     text, re.S)
+    assert re.search(r"dma_gate : nsl_isolation\.decoupler\.axi4_mm_decoupler.*?"
+                     r"policy_c => nsl_isolation\.decoupler\.MM_HOLD\).*?"
+                     r"decouple_i => decouple_out_s,\s+closed_o\s+=> closed_out_s\(1\)",
+                     text, re.S)
+    assert "closed_in_s     : std_ulogic_vector(0 to 1)" in text
+    assert "closed_out_s    : std_ulogic_vector(0 to 1)" in text
+    assert "in_count_c  => 2" in text and "out_count_c => 2" in text
+    # The lite slave port has no IDs: the master packer gets empty ones
+    assert re.search(r"regs_flat : nsl_amba\.packer\.axi4_mm_master_packer.*?"
+                     r'bid\s+=> "",\s+rid\s+=> "",', text, re.S)
+    assert re.search(r"dma_flat : nsl_amba\.packer\.axi4_mm_slave_packer", text)
+    assert "nsl_amba.axi4_mm.config(address_width => 8, data_bus_width => 32)" in \
+        vhdl.files(interface(MM), "x.yaml")["accel_rp_pkg.vhd"]
+
+
+def test_mm_without_isolation():
+    data = yaml.safe_load(MM)
+    for port in data["ports"].values():
+        port.pop("decoupled", None)
+    text = vhdl.files(interface(yaml.safe_dump(data), control="none"), "x.yaml")["accel_rp.vhd"]
+
+    assert "axi4_mm_decoupler" not in text
+    assert "regs_rm_s.m <= regs_i;" in text and "dma_o <= dma_rm_s.m;" in text
 
 
 # --- VHDL --------------------------------------------------------------------------------
