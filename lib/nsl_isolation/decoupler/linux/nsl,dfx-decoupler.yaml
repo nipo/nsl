@@ -1,0 +1,53 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/fpga/nsl,dfx-decoupler.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: NSL DFX decoupler
+
+description: |
+  Control registers of a region decoupled by nsl_isolation.decoupler, as
+  the NSL gbs plugin generates them for a DFX partition. An FPGA bridge:
+  disabling it decouples the region and waits until the region reports
+  decoupled (its interfaces closed at their boundaries, the region in
+  reset). If that takes longer than nsl,timeout-ms, the request is
+  withdrawn, the region goes on, and the operation fails.
+
+allOf:
+  - $ref: fpga-bridge.yaml#
+
+properties:
+  compatible:
+    const: nsl,dfx-decoupler
+
+  reg:
+    maxItems: 1
+
+  clocks:
+    maxItems: 1
+
+  clock-names:
+    items:
+      - const: aclk
+
+  nsl,timeout-ms:
+    description: Longest wait for the region to decouple, or to couple again.
+    default: 1000
+    minimum: 1
+
+required:
+  - compatible
+  - reg
+
+unevaluatedProperties: false
+
+examples:
+  - |
+    fpga-bridge@80002000 {
+        compatible = "nsl,dfx-decoupler";
+        reg = <0x80002000 0x1000>;
+        clocks = <&clk 71>;
+        clock-names = "aclk";
+        nsl,timeout-ms = <1000>;
+    };
