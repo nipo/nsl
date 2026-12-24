@@ -256,10 +256,12 @@ def test_stream_gates_close_at_packet_boundaries():
     """Gates of inputs close first, then those of outputs, with their policy"""
     partition = vhdl.files(interface(), "x.yaml")["accel_rp.vhd"]
 
-    assert re.search(r"in_gate : .*policy_c => nsl_isolation\.decoupler\.STREAM_HOLD\).*"
+    assert re.search(r"in_gate : .*policy_c    => nsl_isolation\.decoupler\.STREAM_HOLD,\s+"
+                     r"to_region_c => true\).*"
                      r"decouple_i\s+=> decouple_in_s,\s+closed_o\s+=> closed_in_s\(0\)",
                      partition, re.S)
-    assert re.search(r"out_gate : .*policy_c => nsl_isolation\.decoupler\.STREAM_DROP\).*"
+    assert re.search(r"out_gate : .*policy_c    => nsl_isolation\.decoupler\.STREAM_DROP,\s+"
+                     r"to_region_c => false\).*"
                      r"upstream_reset_n_i => rm_reset_n_s,\s+decouple_i\s+=> decouple_out_s,"
                      r"\s+closed_o\s+=> closed_out_s\(0\)", partition, re.S)
     assert "signal closed_in_s     : std_ulogic_vector(0 to 0);" in partition
