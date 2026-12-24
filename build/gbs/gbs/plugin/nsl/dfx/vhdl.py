@@ -31,9 +31,12 @@ the one built.
 Control registers, 32 bits:
 
 * 0x0: write bit 0 to 1 to decouple, to 0 to couple. Reads decoupled_i:
-  1 while decoupled, until the module is out of reset and coupled
-  again. This is the programming model of the Linux xlnx,pr-decoupler
-  driver.
+  1 once decoupled (all gates closed), until the module is out of
+  reset and coupled again. The Linux driver nsl,dfx-decoupler
+  (lib/nsl_isolation/decoupler/linux) waits for it: an FPGA bridge
+  that lets a region be reconfigured only once decoupled, and fails
+  the load, the request withdrawn, when it does not become so in
+  time.
 * 0x4: platform ID, the USR_ACCESS value of the running bitstream. gbs
   sets it to the USERID of the platform, so that it can be compared
   with the header of a partial bitstream before loading it.
@@ -61,8 +64,9 @@ PARTITIONS = ("pkg", "control", "rm", "partition")
 DEPENDENCIES = {
     "pkg": {"nsl_amba.axi4_stream", "nsl_amba.axi4_mm"},
     "control": {"nsl_amba.axi4_mm", "nsl_xilinx.usr_access"},
-    "rm": {"nsl_amba.axi4_stream", "nsl_amba.packer"},
-    "partition": {"nsl_amba.axi4_stream", "nsl_isolation.decoupler", "nsl_amba.packer"},
+    "rm": {"nsl_amba.axi4_stream", "nsl_amba.axi4_mm", "nsl_amba.packer"},
+    "partition": {"nsl_amba.axi4_stream", "nsl_amba.axi4_mm", "nsl_isolation.decoupler",
+                  "nsl_amba.packer"},
 }
 
 
@@ -141,9 +145,9 @@ def _flat_ports(interface: Interface) -> list[tuple[str, str, str]]:
     if interface.shutdown:
         ports += [("shutdown", "in", "std_logic"), ("shutdown_ack", "out", "std_logic")]
     for port in interface.ports:
-        if port.stream is not None:
+        if port.gated:
             # Master is the static design for an input of the module
-            for field, master_mode, width in port.stream.fields():
+            for field, master_mode, width in _fields(port):
                 if port.direction == "in":
                     mode = "in" if master_mode == "out" else "out"
                 else:
@@ -173,29 +177,56 @@ def _config(port: Port) -> str:
     return f"{port.name}_config_c"
 
 
+def _fields(port: Port) -> list[tuple[str, str, object]]:
+    return port.stream.fields() if port.stream is not None else port.mm.fields()
+
+
 def _packer(label: str, kind: str, port: Port, flat: str,
             stream_i: str, stream_o: str, prefix: str = "") -> str:
     """Packer between a record pair and flat signals
 
     kind is master (records to flat, flat signals driven as a master)
-    or slave (flat signals from a master to records). flat formats the
-    name of the flat signal of a field. prefix qualifies the name of the
-    configuration constant.
+    or slave (flat signals from a master to records). stream_i is the
+    record coming in (master_t for a master packer), stream_o the one
+    going out. flat formats the name of the flat signal of a field.
+    prefix qualifies the name of the configuration constant.
     """
     pairs = []
-    for field, _master_mode, _width in port.stream.fields():
+    for field, _master_mode, _width in _fields(port):
         pairs.append((field, flat.format(port=port.name, field=field)))
-    pairs += [("stream_i", stream_i), ("stream_o", stream_o)]
-    return (f"  {label} : nsl_amba.packer.axi4_stream_{kind}_packer\n"
+    if port.stream is not None:
+        unit = f"axi4_stream_{kind}_packer"
+        pairs += [("stream_i", stream_i), ("stream_o", stream_o)]
+    else:
+        unit = f"axi4_mm_{kind}_packer"
+        if kind == "master" and not port.mm.id_width:
+            # Response IDs are inputs without default: empty without IDs
+            pairs += [("bid", '""'), ("rid", '""')]
+        pairs += [("axi_i", stream_i), ("axi_o", stream_o)]
+    return (f"  {label} : nsl_amba.packer.{unit}\n"
             f"    generic map (config_c => {prefix}{_config(port)})\n"
             f"    port map (\n{_map(pairs, '      ')});\n")
 
 
 def _gate(port: Port, index: int, clock: str, reset: str,
           in_i: str, in_o: str, out_o: str, out_i: str, prefix: str = "") -> str:
-    """Stream gate, closing at packet boundaries. Inputs of the module close
-    first (closed_in_s), outputs then (closed_out_s); index is its bit there."""
+    """Gate, closing at packet or transaction boundaries. Inputs of the
+    module (and its slave ports) close first (closed_in_s), outputs (and
+    master ports) then (closed_out_s); index is its bit there."""
     side = "in" if port.direction == "in" else "out"
+    if port.mm is not None:
+        # A master outside gets errors from a closed slave port, never
+        # waits on the region; a master in the region waits, in reset
+        policy = "MM_ERROR" if side == "in" else "MM_HOLD"
+        pairs = [("clock_i", clock), ("reset_n_i", reset),
+                 ("decouple_i", f"decouple_{side}_s"),
+                 ("closed_o", f"closed_{side}_s({index})"),
+                 ("in_i", in_i), ("in_o", in_o), ("out_o", out_o), ("out_i", out_i)]
+        return (f"  {port.name}_gate : nsl_isolation.decoupler.axi4_mm_decoupler\n"
+                f"    generic map (\n"
+                f"      config_c => {prefix}{_config(port)},\n"
+                f"      policy_c => nsl_isolation.decoupler.{policy})\n"
+                f"    port map (\n{_map(pairs, '      ')});\n")
     pairs = [("clock_i", clock), ("reset_n_i", reset)]
     if side == "out":
         # Upstream is the module: in reset, it starts again between packets
@@ -250,8 +281,10 @@ def _package(interface: Interface, header: str) -> str:
     e, n = interface.entity, interface.name
     constants = "".join(
         f"  constant {_config(p)} : nsl_amba.axi4_stream.config_t\n"
-        f"    := {p.stream.config()};\n"
-        for p in interface.streams)
+        f"    := {p.stream.config()};\n" if p.stream is not None else
+        f"  constant {_config(p)} : nsl_amba.axi4_mm.config_t\n"
+        f"    := {p.mm.config()};\n"
+        for p in interface.gated)
     return f"""{header}
 
 library ieee;
@@ -263,8 +296,8 @@ library nsl_amba;
 -- Reconfigurable partition {e}.
 --
 -- Every module implements entity {interface.module}, with the ports of
--- the component below, and no generics. Streams use the configurations
--- of this package.
+-- the component below, and no generics. Streams and AXI4-MM ports use
+-- the configurations of this package.
 package {n}_pkg is
 
 {constants}
@@ -312,7 +345,7 @@ library nsl_amba, nsl_xilinx;
 --
 --   0x0  bit 0: write 1 to decouple, 0 to couple (decouple_o). Reads
 --        decoupled_i: 1 until the module is out of reset and coupled
---        again (xlnx,pr-decoupler).
+--        again (Linux driver nsl,dfx-decoupler).
 --   0x4  platform ID: USR_ACCESS of the running bitstream,
 --        simulation_id_c in simulation. 0 if platform_id_c is false:
 --        the device has one USR_ACCESS, which another partition reads.
@@ -424,12 +457,13 @@ def _partition(interface: Interface, header: str) -> str:
     rm_map = [("clock", clock), ("reset_n", rm_reset)]
     if interface.shutdown:
         rm_map += [("shutdown", "shutdown_s"), ("shutdown_ack", "shutdown_ack_s")]
-    inputs = [p for p in interface.streams if p.direction == "in"]
-    outputs = [p for p in interface.streams if p.direction == "out"]
+    inputs = [p for p in interface.gated if p.direction == "in"]
+    outputs = [p for p in interface.gated if p.direction == "out"]
     for port in interface.ports:
-        if port.stream is not None:
-            signals.append(f"  signal {port.name}_rm_s : nsl_amba.axi4_stream.bus_t;\n")
-            for field, _master_mode, width in port.stream.fields():
+        if port.gated:
+            pkg_name = "axi4_stream" if port.stream is not None else "axi4_mm"
+            signals.append(f"  signal {port.name}_rm_s : nsl_amba.{pkg_name}.bus_t;\n")
+            for field, _master_mode, width in _fields(port):
                 type_ = "std_logic" if width is None else _vector(width)
                 signals.append(f"  signal {port.name}_{field}_s : {type_};\n")
                 rm_map.append((f"{port.name}_{field}", f"{port.name}_{field}_s"))
@@ -515,9 +549,10 @@ def _partition(interface: Interface, header: str) -> str:
         if outputs:
             port_map.append(("closed_out_i", "closed_out_s"))
         isolation += f"""  -- On request, the sequencer {"asks the module to shut down, then " if interface.shutdown else ""}has the
-  -- gates of inputs close at their packet boundaries, then those of
-  -- outputs, then holds the module in reset, so across reconfiguration.
-  -- No timeout: withdrawing the request before decoupled cancels.
+  -- gates of inputs (and slave ports) close at their packet (transaction)
+  -- boundaries, then those of outputs (and master ports), then holds the
+  -- module in reset, so across reconfiguration. No timeout: withdrawing
+  -- the request before decoupled cancels.
   sequencer : nsl_isolation.decoupler.decoupler_sequencer
     generic map (
 {_map(generic_map, '      ')})
@@ -584,9 +619,10 @@ def _module(interface: Interface, header: str) -> str:
     if interface.shutdown:
         module_map += [("shutdown_i", "shutdown"), ("shutdown_ack_o", "shutdown_ack")]
     for port in interface.ports:
-        if port.stream is not None:
-            signals.append(f"  signal {port.name}_m_s : nsl_amba.axi4_stream.master_t;\n"
-                           f"  signal {port.name}_s_s : nsl_amba.axi4_stream.slave_t;\n")
+        if port.gated:
+            pkg_name = "axi4_stream" if port.stream is not None else "axi4_mm"
+            signals.append(f"  signal {port.name}_m_s : nsl_amba.{pkg_name}.master_t;\n"
+                           f"  signal {port.name}_s_s : nsl_amba.{pkg_name}.slave_t;\n")
             if port.direction == "in":
                 body.append(_packer(f"{port.name}_unpack", "slave", port, MODULE_FLAT,
                                     f"{port.name}_s_s", f"{port.name}_m_s"))
